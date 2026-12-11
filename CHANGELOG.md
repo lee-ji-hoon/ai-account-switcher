@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [3.2.0] - 2026-12-11
+
+### Added
+- **AGY 멀티 계정 저장·전환·삭제 전체 연결** — `account add`, `account switch`(`as`), `account remove`, `switch-provider`에 AGY(Antigravity)를 연결했다. macOS Keychain(`gemini` / `antigravity`)의 `go-keyring-base64:` 자격 증명을 `~/.gemini/antigravity-cli/accounts/` 스냅샷으로 저장·동기화(downgrade·심볼릭 링크 거부)하고, 전환 시 소유자 검증·readback 검증·실패 자동 롤백을 수행한다.
+
+### Documentation
+- `README.md`와 `README.ko.md`에 CLI 플러그인의 AGY 계정 저장·전환·삭제 지원을 반영했다.
+
 ## [3.1.1] - 2026-12-11
 
 ### Fixed

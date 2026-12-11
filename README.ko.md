@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-AI 코딩 CLI 계정을 한곳에서 모니터링하고 전환합니다. 현재 CLI 플러그인은 Claude Code·Codex 계정 전환과 함께 `/account:list`에서 Grok 상태 및 Antigravity(`agy`) 사용량·크레딧 조회를 지원하며, 네이티브 macOS 메뉴바 프로토타입은 Claude·Codex·Grok·Antigravity(`agy`) 기반 Gemini 실사용량을 읽습니다.
+AI 코딩 CLI 계정을 한곳에서 모니터링하고 전환합니다. 현재 CLI 플러그인은 Claude Code·Codex·Antigravity(`agy`) 계정 저장·전환·삭제와 `/account:list`의 Grok 상태 및 AGY 사용량·크레딧 조회를 지원하며, 네이티브 macOS 메뉴바 프로토타입은 Claude·Codex·Grok·Antigravity(`agy`) 기반 Gemini 실사용량을 읽습니다.
 
 ## macOS 메뉴바 앱
 
