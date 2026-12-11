@@ -6,12 +6,12 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 from ..config import ACCOUNTS_DIR
-from ..ui import c, Colors, make_progress_bar
-from ..storage import load_index, get_current_account
+from ..ui import c, Colors, make_progress_bar, claude_usage_rows
+from ..storage import load_index, save_index, get_current_account
 from ..keychain import get_keychain_credential
 from ..token import TokenStatus
-from ..api import _fetch_usage_from_api
-from ..account import estimate_plan, is_same_account, _is_real_org
+from ..api import _fetch_usage_from_api, fetch_organization
+from ..account import estimate_plan, is_same_account, _is_real_org, sync_organization_names
 
 
 def _get_token_expires_at(credential):
@@ -68,7 +68,8 @@ def cmd_list():
                 # 현재 계정의 credential에서 만료 시간 가져오기
                 current_cred = get_keychain_credential()
                 expires_at = _get_token_expires_at(current_cred)
-                return (acc["id"], usage, token_status, expires_at)
+                organization = fetch_organization(current_cred) if token_status == TokenStatus.VALID else None
+                return (acc["id"], usage, token_status, expires_at, organization)
             else:
                 # 저장된 계정: credential 파일 사용
                 cred_filename = acc.get("credentialFile")
@@ -88,27 +89,37 @@ def cmd_list():
                                 updated_cred = json.loads(credential_path.read_text())
                                 expires_at = _get_token_expires_at(updated_cred)
                             except Exception:
+                                updated_cred = credential
                                 expires_at = _get_token_expires_at(credential)
-                            return (acc["id"], usage, token_status, expires_at)
+                            organization = fetch_organization(updated_cred) if token_status == TokenStatus.VALID else None
+                            return (acc["id"], usage, token_status, expires_at, organization)
                         except Exception:
                             pass
-                return (acc["id"], None, TokenStatus.NO_TOKEN, None)
+                return (acc["id"], None, TokenStatus.NO_TOKEN, None, None)
 
         # 계정별 사용량 병렬 조회 (각 계정은 서로 다른 토큰 사용 → rate limit 독립)
         usage_map = {}
         token_status_map = {}
         expires_at_map = {}
+        organization_map = {}
 
         max_workers = min(len(index["accounts"]), 8)
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
             for result in executor.map(fetch_account_usage, index["accounts"]):
                 try:
-                    acc_id, usage, token_status, expires_at = result
+                    acc_id, usage, token_status, expires_at, organization = result
                     usage_map[acc_id] = usage
                     token_status_map[acc_id] = token_status
                     expires_at_map[acc_id] = expires_at
+                    organization_map[acc_id] = organization
                 except Exception:
                     pass
+
+        try:
+            if sync_organization_names(index, organization_map):
+                save_index(index)
+        except Exception:
+            pass
 
         # 결과 출력
         for i, acc in enumerate(index["accounts"], 1):
@@ -137,7 +148,6 @@ def cmd_list():
                 if acc.get("plan") != api_plan:
                     acc["plan"] = api_plan
                     try:
-                        from ..storage import save_index
                         save_index(index)
                     except Exception:
                         pass
@@ -204,31 +214,16 @@ def cmd_list():
                 # API가 반환하는 resetAt은 timezone-aware(UTC)이므로 now도 aware로 생성
                 now = datetime.now(timezone.utc)
 
-                # 현재 세션 사용량 (5시간)
-                if real_usage["fiveHour"] is not None:
-                    percentage = real_usage["fiveHour"]
+                for label, percentage, reset_at in claude_usage_rows(real_usage):
                     bar = make_progress_bar(percentage, width=12)
                     reset_str = ""
-                    if real_usage["fiveHourResetAt"]:
-                        remaining = real_usage["fiveHourResetAt"] - now
+                    if reset_at:
+                        remaining = reset_at - now
                         if remaining.total_seconds() > 0:
                             hours = int(remaining.total_seconds() // 3600)
                             minutes = int((remaining.total_seconds() % 3600) // 60)
                             reset_str = f" | {c(Colors.CYAN, '⏱')} {hours}h {minutes}m"
-                    print(f"      {c(Colors.DIM, '현재')} {bar} {percentage}%{reset_str}")
-
-                # 주간 사용량
-                if real_usage["sevenDay"] is not None:
-                    percentage = real_usage["sevenDay"]
-                    bar = make_progress_bar(percentage, width=12)
-                    reset_str = ""
-                    if real_usage["sevenDayResetAt"]:
-                        remaining = real_usage["sevenDayResetAt"] - now
-                        if remaining.total_seconds() > 0:
-                            hours = int(remaining.total_seconds() // 3600)
-                            minutes = int((remaining.total_seconds() % 3600) // 60)
-                            reset_str = f" | {c(Colors.CYAN, '⏱')} {hours}h {minutes}m"
-                    print(f"      {c(Colors.DIM, '주간')} {bar} {percentage}%{reset_str}")
+                    print(f"      {c(Colors.DIM, label)} {bar} {percentage}%{reset_str}")
 
                 # 토큰 만료 시간 표시
                 if expires_at:

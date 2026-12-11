@@ -7,14 +7,14 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 from ..config import ACCOUNTS_DIR
-from ..ui import c, Colors, make_progress_bar, format_time_remaining
+from ..ui import c, Colors, make_progress_bar, format_time_remaining, claude_usage_rows
 from ..storage import load_index, save_index, load_claude_json, save_claude_json, get_current_account
 from ..keychain import get_keychain_credential, set_keychain_credential
 from ..token import RefreshError, TokenStatus, classify_refresh_error, is_credential_valid
 from .token_cmd import _safe_refresh_credential
 from ..logger import log
-from ..account import estimate_plan, is_same_account, _is_real_org
-from ..api import _fetch_usage_from_api
+from ..account import estimate_plan, is_same_account, _is_real_org, sync_organization_names
+from ..api import _fetch_usage_from_api, fetch_organization
 from ..codex_provider import (
     is_codex_available, load_codex_index, get_current_codex_account_id,
     get_codex_token_status, switch_codex_account, sync_active_codex_snapshot,
@@ -63,11 +63,13 @@ def cmd_switch(account_id=None):
         # 전체 계정 사용량 가져오기 (list와 동일)
         usage_map = {}
         token_status_map = {}
+        organization_map = {}
 
         def _fetch_for_account(acc):
             if _is_current(acc):
                 usage, ts = _fetch_usage_from_api(include_token_status=True)
-                return (acc["id"], usage, ts)
+                organization = fetch_organization(get_keychain_credential()) if ts == TokenStatus.VALID else None
+                return (acc["id"], usage, ts, organization)
             else:
                 cred_filename = acc.get("credentialFile")
                 if cred_filename:
@@ -79,10 +81,11 @@ def cmd_switch(account_id=None):
                                 credential, include_token_status=True,
                                 credential_file=credential_path
                             )
-                            return (acc["id"], usage, ts)
+                            organization = fetch_organization(credential) if ts == TokenStatus.VALID else None
+                            return (acc["id"], usage, ts, organization)
                         except Exception:
                             pass
-                return (acc["id"], None, TokenStatus.NO_TOKEN)
+                return (acc["id"], None, TokenStatus.NO_TOKEN, None)
 
         # AGY 사용량 조회를 Claude 조회와 동시에 시작해 대기 시간을 숨긴다.
         agy_available = is_agy_available()
@@ -97,11 +100,18 @@ def cmd_switch(account_id=None):
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
             for result in executor.map(_fetch_for_account, index["accounts"]):
                 try:
-                    acc_id, usage, ts = result
+                    acc_id, usage, ts, organization = result
                     usage_map[acc_id] = usage
                     token_status_map[acc_id] = ts
+                    organization_map[acc_id] = organization
                 except Exception:
                     pass
+
+        try:
+            if sync_organization_names(index, organization_map):
+                save_index(index)
+        except Exception:
+            pass
 
         # 계정 목록 출력
         for i, acc in enumerate(index["accounts"], 1):
@@ -146,28 +156,16 @@ def cmd_switch(account_id=None):
                 print(f"      {c(Colors.YELLOW, '⚠ 연결 오류')}")
             elif real_usage:
                 now = datetime.now(timezone.utc)
-                if real_usage.get("fiveHour") is not None:
-                    percentage = real_usage["fiveHour"]
+                for label, percentage, reset_at in claude_usage_rows(real_usage):
                     bar = make_progress_bar(percentage, width=12)
                     reset_str = ""
-                    if real_usage.get("fiveHourResetAt"):
-                        remaining = real_usage["fiveHourResetAt"] - now
+                    if reset_at:
+                        remaining = reset_at - now
                         if remaining.total_seconds() > 0:
                             hours = int(remaining.total_seconds() // 3600)
                             minutes = int((remaining.total_seconds() % 3600) // 60)
                             reset_str = f" | {c(Colors.CYAN, '⏱')} {hours}h {minutes}m"
-                    print(f"      {c(Colors.DIM, '현재')} {bar} {percentage}%{reset_str}")
-                if real_usage.get("sevenDay") is not None:
-                    percentage = real_usage["sevenDay"]
-                    bar = make_progress_bar(percentage, width=12)
-                    reset_str = ""
-                    if real_usage.get("sevenDayResetAt"):
-                        remaining = real_usage["sevenDayResetAt"] - now
-                        if remaining.total_seconds() > 0:
-                            hours = int(remaining.total_seconds() // 3600)
-                            minutes = int((remaining.total_seconds() % 3600) // 60)
-                            reset_str = f" | {c(Colors.CYAN, '⏱')} {hours}h {minutes}m"
-                    print(f"      {c(Colors.DIM, '주간')} {bar} {percentage}%{reset_str}")
+                    print(f"      {c(Colors.DIM, label)} {bar} {percentage}%{reset_str}")
 
         # Codex 섹션
         import unicodedata as _ud
@@ -516,28 +514,16 @@ def cmd_switch(account_id=None):
                 pass  # 사용량 조회 실패 시 무시 (전환 자체는 성공)
         if real_usage:
             now = datetime.now(timezone.utc)
-            if real_usage.get("fiveHour") is not None:
-                percentage = real_usage["fiveHour"]
+            for label, percentage, reset_at in claude_usage_rows(real_usage):
                 bar = make_progress_bar(percentage, width=12)
                 reset_str = ""
-                if real_usage.get("fiveHourResetAt"):
-                    remaining = real_usage["fiveHourResetAt"] - now
+                if reset_at:
+                    remaining = reset_at - now
                     if remaining.total_seconds() > 0:
                         hours = int(remaining.total_seconds() // 3600)
                         minutes = int((remaining.total_seconds() % 3600) // 60)
                         reset_str = f" | {c(Colors.CYAN, '⏱')} {format_time_remaining(hours, minutes)}"
-                print(f"  {c(Colors.DIM, '현재')} {bar} {percentage}%{reset_str}")
-            if real_usage.get("sevenDay") is not None:
-                percentage = real_usage["sevenDay"]
-                bar = make_progress_bar(percentage, width=12)
-                reset_str = ""
-                if real_usage.get("sevenDayResetAt"):
-                    remaining = real_usage["sevenDayResetAt"] - now
-                    if remaining.total_seconds() > 0:
-                        hours = int(remaining.total_seconds() // 3600)
-                        minutes = int((remaining.total_seconds() % 3600) // 60)
-                        reset_str = f" | {c(Colors.CYAN, '⏱')} {format_time_remaining(hours, minutes)}"
-                print(f"  {c(Colors.DIM, '주간')} {bar} {percentage}%{reset_str}")
+                print(f"  {c(Colors.DIM, label)} {bar} {percentage}%{reset_str}")
     else:
         print(f"  OAuth: {c(Colors.YELLOW, '토큰 없음 (재로그인 필요)')}")
         print(f"  {c(Colors.DIM, '→ /login 후 /account:add 로 credential을 저장하세요')}")

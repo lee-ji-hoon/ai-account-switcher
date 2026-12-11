@@ -173,6 +173,8 @@ def cmd_check():
                 print(f"  현재 세션 사용량: {usage['fiveHour']}%")
             if usage["sevenDay"] is not None:
                 print(f"  주간 사용량: {usage['sevenDay']}%")
+            for limit in usage.get("scopedLimits") or []:
+                print(f"  {limit['label']} 주간 사용량: {limit['percent']}%")
     elif token_status == TokenStatus.REFRESHED:
         print(f"  {c(Colors.GREEN, '✓')} 토큰 상태: {c(Colors.GREEN, '자동 갱신됨')}")
         print(f"  {c(Colors.CYAN, '→')} {message}")
@@ -184,6 +186,8 @@ def cmd_check():
                 print(f"  현재 세션 사용량: {usage['fiveHour']}%")
             if usage["sevenDay"] is not None:
                 print(f"  주간 사용량: {usage['sevenDay']}%")
+            for limit in usage.get("scopedLimits") or []:
+                print(f"  {limit['label']} 주간 사용량: {limit['percent']}%")
     elif token_status == TokenStatus.EXPIRED:
         print(f"  {c(Colors.RED, '✗')} 토큰 상태: {c(Colors.RED, '만료됨')}")
         print()

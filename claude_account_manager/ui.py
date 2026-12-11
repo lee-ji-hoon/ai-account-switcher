@@ -3,6 +3,7 @@ UI utilities: colors, formatting, progress bars
 """
 import os
 import sys
+import unicodedata
 
 
 class Colors:
@@ -72,6 +73,27 @@ def make_progress_bar(percentage, width=20, filled_char="█", empty_char="░",
         return c(Colors.CYAN, bar)
     else:
         return c(Colors.GREEN, bar)
+
+
+def display_width(text):
+    """터미널 표시 폭 (전각 문자는 2칸)"""
+    return sum(2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1 for ch in text)
+
+
+def claude_usage_rows(usage):
+    """Claude 사용량을 표시 폭이 같은 (레이블, 사용률, 리셋 시각) 행으로 펼친다."""
+    rows = []
+    if usage.get("fiveHour") is not None:
+        rows.append(("현재", usage["fiveHour"], usage.get("fiveHourResetAt")))
+    if usage.get("sevenDay") is not None:
+        rows.append(("주간", usage["sevenDay"], usage.get("sevenDayResetAt")))
+    for limit in usage.get("scopedLimits") or []:
+        rows.append((limit["label"], limit["percent"], limit.get("resetsAt")))
+    width = max((display_width(label) for label, _, _ in rows), default=0)
+    return [
+        (label + " " * (width - display_width(label)), percent, reset_at)
+        for label, percent, reset_at in rows
+    ]
 
 
 def format_time_remaining(hours, minutes):
