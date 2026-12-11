@@ -4,7 +4,7 @@ Account business logic: plan detection, duplicate checking, name generation
 import re
 from datetime import datetime
 
-from .storage import load_index
+from .storage import load_index, update_profile_organization_name
 
 
 def estimate_plan(oauth_account):
@@ -156,6 +156,26 @@ def is_same_account(acc, current_oauth):
         return stored_org == current_org
     # 저장된 계정에 org 없으면, 현재 계정도 org 없어야 동일 계정
     return not current_org
+
+
+def sync_organization_names(index, live_orgs):
+    """팀 이름은 바뀔 수 있어, 같은 조직 UUID면 저장된 organizationName을 현재 이름으로 맞춘다.
+
+    live_orgs: {account_id: {"uuid", "name"}} (profile API 결과). UUID가 다르면 다른 조직 토큰이라 무시한다.
+    Returns: index 항목이 바뀌었으면 True (저장은 호출부가 한다)
+    """
+    changed = False
+    for acc in index.get("accounts", []):
+        live = live_orgs.get(acc.get("id"))
+        stored_uuid = acc.get("organizationUuid")
+        if not live or not stored_uuid or live["uuid"] != stored_uuid:
+            continue
+        if acc.get("organizationName") == live["name"]:
+            continue
+        acc["organizationName"] = live["name"]
+        update_profile_organization_name(acc.get("profileFile"), live["name"])
+        changed = True
+    return changed
 
 
 def get_org_info(oauth_account):

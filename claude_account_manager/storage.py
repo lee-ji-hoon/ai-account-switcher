@@ -2,6 +2,7 @@
 File I/O operations for account data persistence
 """
 import json
+import os
 
 from .config import ACCOUNTS_DIR, INDEX_FILE, CLAUDE_JSON
 
@@ -43,6 +44,22 @@ def load_index():
 def save_index(data):
     """index.json 저장"""
     _atomic_write(INDEX_FILE, json.dumps(data, indent=2, ensure_ascii=False))
+
+
+def update_profile_organization_name(profile_file, org_name):
+    """profile 파일의 organizationName만 바꾼다. switch가 이 파일을 oauthAccount로 되돌려 쓴다."""
+    if not profile_file:
+        return
+    path = ACCOUNTS_DIR / profile_file
+    try:
+        profile = json.loads(path.read_text())
+    except (OSError, json.JSONDecodeError):
+        return
+    if profile.get("organizationName") == org_name:
+        return
+    profile["organizationName"] = org_name
+    _atomic_write(path, json.dumps(profile, indent=2, ensure_ascii=False))
+    os.chmod(path, 0o600)
 
 
 def load_claude_json():

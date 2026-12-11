@@ -160,6 +160,10 @@ def _get_cached_usage(account_key):
                 result[key] = datetime.fromisoformat(result[key])
             except Exception:
                 result[key] = None
+    result["scopedLimits"] = [
+        {**limit, "resetsAt": _parse_reset_at(limit.get("resetsAt"))}
+        for limit in result.get("scopedLimits") or []
+    ]
     return result
 
 
@@ -174,6 +178,10 @@ def _set_cached_usage(account_key, data):
         if serializable.get(key):
             serializable[key] = serializable[key].isoformat()
     serializable.pop("tokenStatus", None)
+    serializable["scopedLimits"] = [
+        {**limit, "resetsAt": limit["resetsAt"].isoformat() if limit.get("resetsAt") else None}
+        for limit in serializable.get("scopedLimits") or []
+    ]
     cache[account_key] = {
         "data": serializable,
         "cachedAt": _time.time(),
@@ -209,6 +217,34 @@ def _parse_usage_data(data):
     return result
 
 
+def _parse_reset_at(value):
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def _parse_scoped_limits(limits):
+    """limits[]에서 모델 한정 주간 한도(예: Fable)를 [{label, percent, resetsAt}]로 추린다."""
+    parsed = []
+    for limit in limits or []:
+        if not isinstance(limit, dict) or limit.get("kind") != "weekly_scoped":
+            continue
+        model = ((limit.get("scope") or {}).get("model") or {})
+        label = model.get("display_name")
+        percent = limit.get("percent")
+        if not label or percent is None:
+            continue
+        parsed.append({
+            "label": label,
+            "percent": max(0, min(100, round(percent))),
+            "resetsAt": _parse_reset_at(limit.get("resets_at")),
+        })
+    return parsed
+
+
 def _parse_retry_response(api_data, plan_name):
     """429 재시도 후 API 응답 파싱"""
     result = {
@@ -241,6 +277,7 @@ def _parse_retry_response(api_data, plan_name):
                 )
             except Exception:
                 pass
+    result["scopedLimits"] = _parse_scoped_limits(api_data.get("limits"))
     return result
 
 
@@ -398,6 +435,26 @@ def _fetch_usage_from_api(
         if include_token_status:
             return None, TokenStatus.ERROR
         return None
+
+
+def fetch_organization(credential):
+    """토큰이 속한 조직의 현재 {uuid, name}을 profile API로 조회한다. 실패하면 None."""
+    try:
+        access_token = credential["claudeAiOauth"]["accessToken"]
+        req = urllib.request.Request(
+            "https://api.anthropic.com/api/oauth/profile",
+            headers={
+                "Authorization": f"Bearer {access_token}",
+                "anthropic-beta": "oauth-2025-04-20",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=5) as response:
+            organization = json.loads(response.read().decode()).get("organization") or {}
+    except Exception:
+        return None
+    if not organization.get("uuid") or not organization.get("name"):
+        return None
+    return {"uuid": organization["uuid"], "name": organization["name"]}
 
 
 def get_last_activity_time():
