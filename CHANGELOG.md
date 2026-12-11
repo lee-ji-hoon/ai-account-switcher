@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [3.1.1] - 2026-12-11
+
+### Fixed
+- **GitHub Actions macOS 릴리스 러너 전환** — `macos-14` 러너 이미지가 은퇴(2026-11-02)되어 `v3.1.0` 릴리스 워크플로가 `The configuration 'macos-14-arm64-us-default' is not supported`로 즉시 취소되었다. `.github/workflows/release.yml`의 macOS 빌드 러너를 `macos-15`로 전환하고 계약 테스트를 갱신했다.
+
+### Documentation
+- `README.md`와 `README.ko.md`의 GitHub Actions macOS 릴리스 러너 표기를 `macos-15`로 갱신했다.
+
 ## [3.1.0] - 2026-12-11
 
 ### Added
