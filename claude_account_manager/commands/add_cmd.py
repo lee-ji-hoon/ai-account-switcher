@@ -16,15 +16,22 @@ from ..token import is_credential_valid
 
 
 def cmd_add(name=None):
-    """현재 계정을 프로필로 저장 (Claude 또는 Codex 선택)"""
+    """현재 계정을 프로필로 저장 (Claude, Codex 또는 AGY 선택)"""
     from ..codex_provider import is_codex_available, add_codex_account
+    from ..agy_provider import is_agy_available, add_agy_account
 
+    options = [("claude", "Claude  (현재 Claude Code 로그인)")]
     if is_codex_available():
+        options.append(("codex", "Codex   (현재 ~/.codex/auth.json)"))
+    if is_agy_available():
+        options.append(("agy", "AGY     (현재 Antigravity 로그인)"))
+
+    if len(options) > 1:
         print()
         print(c(Colors.BOLD, "  어떤 계정을 추가할까요?"))
         print(c(Colors.DIM, "  " + "─" * 40))
-        print("  [1] Claude  (현재 Claude Code 로그인)")
-        print("  [2] Codex   (현재 ~/.codex/auth.json)")
+        for idx, (_, label) in enumerate(options, 1):
+            print(f"  [{idx}] {label}")
         print(c(Colors.DIM, "  " + "─" * 40))
         print(f"  {c(Colors.DIM, '번호를 입력하세요 (기본: 1)')}: ", end="", flush=True)
         try:
@@ -33,11 +40,34 @@ def cmd_add(name=None):
             print()
             print("취소됨")
             return False
-        if choice == "2":
+
+        selected = "claude"
+        if choice:
+            try:
+                selected_idx = int(choice) - 1
+                if 0 <= selected_idx < len(options):
+                    selected = options[selected_idx][0]
+                else:
+                    print(f"잘못된 번호입니다: {choice}")
+                    return False
+            except ValueError:
+                print(f"잘못된 번호입니다: {choice}")
+                return False
+
+        if selected == "codex":
             ok, msg = add_codex_account(name)
             print()
             if ok:
                 print(c(Colors.GREEN, f"  ✓ Codex 계정 저장됨: {msg}"))
+            else:
+                print(c(Colors.RED, f"  ✗ {msg}"))
+            print()
+            return ok
+        if selected == "agy":
+            ok, msg = add_agy_account(name)
+            print()
+            if ok:
+                print(c(Colors.GREEN, f"  ✓ AGY 계정 저장됨: {msg}"))
             else:
                 print(c(Colors.RED, f"  ✗ {msg}"))
             print()

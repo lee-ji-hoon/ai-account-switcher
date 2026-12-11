@@ -20,6 +20,10 @@ from ..codex_provider import (
     get_codex_token_status, switch_codex_account, sync_active_codex_snapshot,
     CODEX_ACCOUNTS_DIR, read_codex_auth, get_codex_auth_info, fetch_codex_usage,
 )
+from ..agy_provider import (
+    is_agy_available, load_agy_index, get_current_agy_email,
+    switch_agy_account, sync_active_agy_snapshot, fetch_agy_status,
+)
 
 
 def _cleanup_old_backups(backup_dir, prefix, keep=5):
@@ -239,6 +243,58 @@ def cmd_switch(account_id=None):
                                 rows.append((f"{sn} 주간", erl["secondary_window"]))
                         _print_codex_rows(rows)
 
+        agy_accounts = []
+        if is_agy_available():
+            sync_active_agy_snapshot()
+            agy_index = load_agy_index()
+            agy_accounts = agy_index.get("accounts", [])
+            current_agy_email = get_current_agy_email()
+            if agy_accounts or current_agy_email:
+                agy_status = fetch_agy_status()
+                print()
+                print(f"  {c(Colors.DIM, 'AGY')}")
+                if agy_accounts:
+                    for k, acc in enumerate(agy_accounts, claude_count + len(codex_accounts) + 1):
+                        is_current_agy = bool(current_agy_email and acc.get("email") == current_agy_email)
+                        marker = c(Colors.GREEN, "●") if is_current_agy else " "
+                        acc_email = acc.get("email", "")
+                        email_str = f" {c(Colors.DIM, f'({acc_email})')}" if acc_email else ""
+                        print(f"  [{k}] {marker} {acc.get('name', acc['id'])}{email_str} {c(Colors.CYAN, '[AGY]')}")
+                        if is_current_agy and agy_status.get("status") == "ok":
+                            windows = agy_status.get("windows") or []
+                            if windows:
+                                now_utc = datetime.now(timezone.utc)
+                                max_w = max(_disp_len(row["label"]) for row in windows)
+                                for row in windows:
+                                    used_pct = float(row.get("used_percent", 0.0))
+                                    bar = make_progress_bar(used_pct, width=12)
+                                    color = Colors.RED if used_pct >= 95 else Colors.YELLOW if used_pct >= 80 else Colors.GREEN
+                                    reset_suffix = ""
+                                    reset_at = row.get("reset_at")
+                                    if reset_at is not None:
+                                        rem = int((reset_at - now_utc).total_seconds())
+                                        if rem > 0:
+                                            reset_suffix = f" | ⏱ {_fmt_secs(rem)}"
+                                    print(f"      {c(Colors.DIM, _pad_label(row['label'], max_w))} {bar} {c(color, f'{round(used_pct)}%')}{reset_suffix}")
+                else:
+                    print(f"    {c(Colors.GREEN, '●')} {current_agy_email} {c(Colors.CYAN, '[AGY]')} {c(Colors.DIM, '(account add 로 저장 후 전환 가능)')}")
+                    if agy_status.get("status") == "ok":
+                        windows = agy_status.get("windows") or []
+                        if windows:
+                            now_utc = datetime.now(timezone.utc)
+                            max_w = max(_disp_len(row["label"]) for row in windows)
+                            for row in windows:
+                                used_pct = float(row.get("used_percent", 0.0))
+                                bar = make_progress_bar(used_pct, width=12)
+                                color = Colors.RED if used_pct >= 95 else Colors.YELLOW if used_pct >= 80 else Colors.GREEN
+                                reset_suffix = ""
+                                reset_at = row.get("reset_at")
+                                if reset_at is not None:
+                                    rem = int((reset_at - now_utc).total_seconds())
+                                    if rem > 0:
+                                        reset_suffix = f" | ⏱ {_fmt_secs(rem)}"
+                                print(f"      {c(Colors.DIM, _pad_label(row['label'], max_w))} {bar} {c(color, f'{round(used_pct)}%')}{reset_suffix}")
+
         print(c(Colors.DIM, "  " + "─" * 55))
 
         print(f"  {c(Colors.DIM, '번호를 입력하세요 (취소: q)')}: ", end="", flush=True)
@@ -257,10 +313,11 @@ def cmd_switch(account_id=None):
 
         try:
             idx = int(choice) - 1
-            total_count = claude_count + len(codex_accounts)
+            codex_end = claude_count + len(codex_accounts)
+            total_count = codex_end + len(agy_accounts)
             if 0 <= idx < claude_count:
                 account_id = index["accounts"][idx]["id"]
-            elif claude_count <= idx < total_count:
+            elif claude_count <= idx < codex_end:
                 codex_acc = codex_accounts[idx - claude_count]
                 ok, result = switch_codex_account(codex_acc)
                 plan = codex_acc.get("plan", "?")
@@ -271,6 +328,18 @@ def cmd_switch(account_id=None):
                     print(c(Colors.GREEN, f"  계정 전환 완료: {codex_acc['name']} {plan_badge}"))
                     print(c(Colors.DIM, "  " + "─" * 40))
                     print(c(Colors.YELLOW, "  Codex를 재시작해야 변경사항이 적용됩니다."))
+                else:
+                    print(c(Colors.RED, f"  전환 실패: {result}"))
+                print()
+                return ok
+            elif codex_end <= idx < total_count:
+                agy_acc = agy_accounts[idx - codex_end]
+                ok, result = switch_agy_account(agy_acc)
+                print()
+                if ok:
+                    print(c(Colors.GREEN, f"  계정 전환 완료: {agy_acc['name']} {c(Colors.CYAN, '[AGY]')}"))
+                    print(c(Colors.DIM, "  " + "─" * 40))
+                    print(c(Colors.YELLOW, "  새 AGY 세션에서 변경사항이 적용됩니다."))
                 else:
                     print(c(Colors.RED, f"  전환 실패: {result}"))
                 print()
@@ -291,6 +360,21 @@ def cmd_switch(account_id=None):
         if acc["id"] == account_id:
             account = acc
             break
+
+    if not account and is_agy_available():
+        agy_index = load_agy_index()
+        agy_acc = next((acc for acc in agy_index.get("accounts", []) if acc.get("id") == account_id), None)
+        if agy_acc:
+            ok, result = switch_agy_account(agy_acc)
+            print()
+            if ok:
+                print(c(Colors.GREEN, f"  계정 전환 완료: {agy_acc['name']} {c(Colors.CYAN, '[AGY]')}"))
+                print(c(Colors.DIM, "  " + "─" * 40))
+                print(c(Colors.YELLOW, "  새 AGY 세션에서 변경사항이 적용됩니다."))
+            else:
+                print(c(Colors.RED, f"  전환 실패: {result}"))
+            print()
+            return ok
 
     if not account:
         print(f"계정을 찾을 수 없습니다: {account_id}")

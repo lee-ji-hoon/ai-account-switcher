@@ -288,12 +288,14 @@ def cmd_list():
             print(f"      {c(Colors.DIM, padded)} {bar} {used_pct:g}%{reset_suffix}")
 
     claude_count = len(index["accounts"])
+    codex_count = 0
 
     if is_codex_available():
         # 목록을 그리기 전에 Codex CLI가 갱신한 활성 auth를 소유 계정 스냅샷에 반영한다.
         sync_active_codex_snapshot()
         codex_index = load_codex_index()
         codex_accounts = codex_index.get("accounts", [])
+        codex_count = len(codex_accounts)
         if codex_accounts:
             current_codex_id = get_current_codex_account_id()
             print()
@@ -405,14 +407,13 @@ def cmd_list():
                     print(f"      {c(Colors.DIM, '토큰')} {c(Colors.YELLOW, '1시간 내 만료')}")
 
     # ── AGY (Antigravity / Gemini) ─────────────────────────────────
-    from ..agy_provider import is_agy_available, fetch_agy_status
+    from ..agy_provider import (
+        is_agy_available, fetch_agy_status, load_agy_index,
+        get_current_agy_email, sync_active_agy_snapshot,
+    )
 
-    if is_agy_available():
-        agy_status = fetch_agy_status()
-        print()
-        print(f"  {c(Colors.DIM, 'AGY')}")
+    def _print_agy_usage(agy_status):
         if agy_status.get("status") == "ok":
-            print(f"    {c(Colors.GREEN, '●')} Antigravity {c(Colors.CYAN, '[AGY]')}")
             windows = agy_status.get("windows") or []
             if windows:
                 now_utc = datetime.now(timezone.utc)
@@ -434,7 +435,36 @@ def cmd_list():
             if remaining_credits is not None:
                 print(f"      {c(Colors.DIM, '크레딧')} {remaining_credits}")
         else:
-            print(f"    {c(Colors.RED, '● 확인 실패')} - {c(Colors.YELLOW, 'agy 로그인 또는 상태 확인 필요')}")
+            print(f"      {c(Colors.RED, '● 확인 실패')} - {c(Colors.YELLOW, 'agy 로그인 또는 상태 확인 필요')}")
+
+    if is_agy_available():
+        sync_active_agy_snapshot()
+        agy_index = load_agy_index()
+        agy_accounts = agy_index.get("accounts", [])
+        current_agy_email = get_current_agy_email()
+        agy_status = fetch_agy_status()
+
+        print()
+        print(f"  {c(Colors.DIM, 'AGY')}")
+        if agy_accounts:
+            for k, acc in enumerate(agy_accounts, claude_count + codex_count + 1):
+                is_current_agy = bool(current_agy_email and acc.get("email") == current_agy_email)
+                marker = c(Colors.GREEN, "●") if is_current_agy else " "
+                status_str = c(Colors.GREEN, "활성") if is_current_agy else ""
+                status_text = f" - {status_str}" if status_str else ""
+                print(f"  [{k}] {marker} {acc.get('name', acc['id'])} {c(Colors.CYAN, '[AGY]')}{status_text}")
+                if acc.get("email"):
+                    print(f"      {c(Colors.DIM, acc['email'])}")
+                if is_current_agy:
+                    _print_agy_usage(agy_status)
+        else:
+            if agy_status.get("status") == "ok":
+                label = current_agy_email or "Antigravity"
+                print(f"    {c(Colors.GREEN, '●')} {label} {c(Colors.CYAN, '[AGY]')}")
+                _print_agy_usage(agy_status)
+                print(f"      {c(Colors.DIM, 'account add 로 현재 AGY 계정을 저장하면 전환할 수 있습니다')}")
+            else:
+                print(f"    {c(Colors.RED, '● 확인 실패')} - {c(Colors.YELLOW, 'agy 로그인 또는 상태 확인 필요')}")
 
     print(c(Colors.DIM, "  " + "─" * 55))
 

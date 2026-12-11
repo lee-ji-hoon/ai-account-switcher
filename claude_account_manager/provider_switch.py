@@ -10,6 +10,7 @@ import subprocess
 from typing import Any, Dict, Optional
 
 from .account import is_same_account
+from . import agy_provider
 from . import codex_provider
 from .config import ACCOUNTS_DIR
 from .grok_profiles import get_grok_launch_contract
@@ -253,6 +254,30 @@ def _switch_grok(account_id: str) -> SwitchResult:
     )
 
 
+def _switch_agy(account_id: str) -> SwitchResult:
+    index = agy_provider.load_agy_index()
+    account = next(
+        (item for item in index.get("accounts", []) if item.get("id") == account_id),
+        None,
+    )
+    if not account:
+        return _result(False, "agy", account_id, None, False, "저장된 AGY 계정을 찾을 수 없습니다")
+    ok, message = agy_provider.switch_agy_account(account)
+    expected_email = account.get("email")
+    if not ok or not expected_email:
+        return _result(False, "agy", account_id, None, False, message)
+    if agy_provider.get_current_agy_email() != expected_email:
+        return _result(False, "agy", account_id, None, False, "전환 후 AGY Keychain readback이 일치하지 않습니다")
+    return _result(
+        True,
+        "agy",
+        account_id,
+        account_id,
+        True,
+        "AGY 계정 전환 완료; 새 AGY 세션에서 적용됩니다",
+    )
+
+
 def switch_provider(provider: str, account_id: str) -> SwitchResult:
     normalized = provider.strip().lower()
     try:
@@ -263,14 +288,7 @@ def switch_provider(provider: str, account_id: str) -> SwitchResult:
         if normalized == "grok":
             return _switch_grok(account_id)
         if normalized in ("agy", "gemini", "antigravity"):
-            return _result(
-                False,
-                normalized,
-                account_id,
-                None,
-                False,
-                "%s 계정 전환은 안전한 공식 로컬 seam이 없어 지원하지 않습니다" % normalized,
-            )
+            return _switch_agy(account_id)
         return _result(False, normalized, account_id, None, False, "지원하지 않는 공급자입니다")
     except Exception:
         # Keep the machine-readable seam intact without exposing filesystem,

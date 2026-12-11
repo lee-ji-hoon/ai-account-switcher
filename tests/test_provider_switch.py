@@ -404,16 +404,39 @@ esac
         )
         self.assertEqual("grok", contract["executable"])
 
-    def test_gemini_and_agy_are_explicitly_unsupported(self):
-        for provider in ("gemini", "agy"):
-            with self.subTest(provider=provider):
-                completed, result = self.run_switch(provider, "account")
-                self.assertNotEqual(0, completed.returncode)
-                self.assertFalse(result["ok"])
-                self.assertEqual(provider, result["provider"])
-                self.assertIsNone(result["activeAccountID"])
-                self.assertFalse(result["restartRequired"])
-                self.assertIn("지원하지", result["message"])
+    def test_agy_switch_fails_closed_when_account_missing_and_succeeds_with_readback(self):
+        self.install_fake_security()
+        completed, result = self.run_switch("agy", "missing")
+        self.assertNotEqual(0, completed.returncode)
+        self.assertFalse(result["ok"])
+        self.assertEqual("agy", result["provider"])
+        self.assertIsNone(result["activeAccountID"])
+
+        import base64
+        agy_dir = self.home / ".gemini" / "antigravity-cli" / "accounts"
+        agy_dir.mkdir(parents=True)
+        payload = {
+            "auth_method": "google_oauth",
+            "id_token_email": "target@example.test",
+            "token": {"access_token": "tok", "expiry": "2099-01-01T00:00:00Z"},
+        }
+        raw = "go-keyring-base64:" + base64.b64encode(json.dumps(payload).encode()).decode()
+        (agy_dir / "cred_agy_target.json").write_text(
+            json.dumps({"raw": raw, "email": "target@example.test", "expiry": "2099-01-01T00:00:00Z"})
+        )
+        (agy_dir / "index.json").write_text(
+            json.dumps({
+                "version": 1,
+                "activeAccountId": None,
+                "accounts": [{"id": "agy_target", "email": "target@example.test", "name": "target"}],
+            })
+        )
+        completed, result = self.run_switch("agy", "agy_target")
+        self.assertEqual(0, completed.returncode)
+        self.assertTrue(result["ok"])
+        self.assertEqual("agy", result["provider"])
+        self.assertEqual("agy_target", result["activeAccountID"])
+        self.assertTrue(result["restartRequired"])
 
 
 if __name__ == "__main__":
