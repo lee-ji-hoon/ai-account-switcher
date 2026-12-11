@@ -281,7 +281,7 @@ class VersionContractTests(unittest.TestCase):
             'python3 scripts/release_notes.py "$version" --base-ref "$previous_tag" --output release-notes.md',
             workflow,
         )
-        self.assertIn("runs-on: macos-14", workflow)
+        self.assertIn("runs-on: macos-15", workflow)
         self.assertIn("prototype/switchboard-menubar/run.sh --build-only", workflow)
         self.assertIn('app_path="$(prototype/switchboard-menubar/run.sh --build-only)"', workflow)
         self.assertNotIn("run.sh --build-only | tail", workflow)
