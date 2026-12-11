@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## [3.3.0] - 2026-12-11
+
+### Added
+- **Claude Fable 주간 한도 표시** — `list`, `switch`(`as`), `check`가 사용량 응답의 모델별 주간 한도(Fable)를 현재·주간 사용량 아래 별도 행으로 보여 준다. 사용량 API가 429를 돌려줘 캐시를 쓸 때도 이 값을 유지한다.
+- **팀 이름 변경 자동 반영** — `list`와 `switch`가 profile API로 현재 조직 이름을 함께 조회하고, 조직 UUID가 같으면 저장된 계정과 profile 파일의 팀 이름을 새 이름으로 갱신한다.
+
+### Documentation
+- `README.md`와 `README.ko.md`의 기능 목록과 사용 예시에 Fable 한도 행과 팀 이름 자동 반영을 추가했다.
+
 ## [3.2.1] - 2026-12-11
 
 ### Changed

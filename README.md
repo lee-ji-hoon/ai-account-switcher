@@ -96,9 +96,9 @@ After installation, your current account is automatically registered on session 
 
 - **Account Switching** — Switch to saved accounts instantly without logging out
 - **Auto Token Refresh** — Refreshes all tokens on session start; refreshes expiring tokens on each message
-- **Usage Monitoring** — Current session (5h) / weekly (7d) usage with progress bars (AGY usage is fetched in parallel with Claude accounts)
+- **Usage Monitoring** — Current session (5h) / weekly (7d) usage with progress bars, plus model-scoped weekly limits such as Fable (AGY usage is fetched in parallel with Claude accounts)
 - **Auto Plan Detection** — Free / Pro / Team / Max5 / Max20
-- **Organization Support** — Manages personal and org accounts separately, even with the same email
+- **Organization Support** — Manages personal and org accounts separately, even with the same email; a renamed team is picked up automatically by `list` and `switch`
 
 ## Commands
 
@@ -125,8 +125,9 @@ After installation, your current account is automatically registered on session 
   ───────────────────────────────────────────────────────
   [1] ● work @Team [Max5] - active
       work@company.com
-      now  ██░░░░░░░░░░ 24% | ⏱ 4h 27m
-      week ██████░░░░░░ 51% | ⏱ 87h 27m
+      now   ██░░░░░░░░░░ 24% | ⏱ 4h 27m
+      week  ██████░░░░░░ 51% | ⏱ 87h 27m
+      Fable ███░░░░░░░░░ 28% | ⏱ 87h 27m
       token 🔑 6h 15m remaining
 
   [2]   personal [Pro]
