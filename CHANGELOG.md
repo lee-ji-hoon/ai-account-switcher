@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [3.2.1] - 2026-12-11
+
+### Changed
+- **AGY 조회 병렬화** — `list`와 `switch`(`as`) 진입 시 AGY 사용량 조회를 Claude 계정 조회와 동시에 시작하고, 크레딧을 출력하지 않는 `switch`에서는 `/credits` 호출을 생략해 전체 대기 시간을 약 4초 수준으로 단축했다.
+
+### Documentation
+- `README.md`와 `README.ko.md`에 AGY 사용량의 병렬 조회 동작을 반영했다.
+
 ## [3.2.0] - 2026-12-11
 
 ### Added

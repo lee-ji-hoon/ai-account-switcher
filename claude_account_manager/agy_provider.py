@@ -493,13 +493,17 @@ def parse_agy_credits(credits_payload: dict[str, Any] | None) -> int | float | N
     return value
 
 
-def fetch_agy_status(timeout: int = 15) -> dict[str, Any]:
-    """/usage와 /credits를 병렬 조회해 allowlist 스냅샷을 반환한다."""
-    with ThreadPoolExecutor(max_workers=2) as executor:
-        usage_future = executor.submit(run_agy_command, "/usage", timeout)
-        credits_future = executor.submit(run_agy_command, "/credits", timeout)
-        usage_payload = usage_future.result()
-        credits_payload = credits_future.result()
+def fetch_agy_status(timeout: int = 15, include_credits: bool = True) -> dict[str, Any]:
+    """/usage(및 선택적으로 /credits)를 조회해 allowlist 스냅샷을 반환한다."""
+    if include_credits:
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            usage_future = executor.submit(run_agy_command, "/usage", timeout)
+            credits_future = executor.submit(run_agy_command, "/credits", timeout)
+            usage_payload = usage_future.result()
+            credits_payload = credits_future.result()
+    else:
+        usage_payload = run_agy_command("/usage", timeout)
+        credits_payload = None
 
     windows = parse_agy_usage(usage_payload)
     remaining_credits = parse_agy_credits(credits_payload)

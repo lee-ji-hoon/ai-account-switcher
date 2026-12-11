@@ -96,7 +96,7 @@ After installation, your current account is automatically registered on session 
 
 - **Account Switching** — Switch to saved accounts instantly without logging out
 - **Auto Token Refresh** — Refreshes all tokens on session start; refreshes expiring tokens on each message
-- **Usage Monitoring** — Current session (5h) / weekly (7d) usage with progress bars
+- **Usage Monitoring** — Current session (5h) / weekly (7d) usage with progress bars (AGY usage is fetched in parallel with Claude accounts)
 - **Auto Plan Detection** — Free / Pro / Team / Max5 / Max20
 - **Organization Support** — Manages personal and org accounts separately, even with the same email
 
