@@ -36,6 +36,19 @@ def cmd_list():
     def _is_current(acc):
         return is_same_account(acc, current)
 
+    from ..agy_provider import (
+        is_agy_available, fetch_agy_status, load_agy_index,
+        get_current_agy_email, sync_active_agy_snapshot,
+    )
+
+    # AGY 조회를 Claude 조회와 동시에 시작해 전체 대기 시간을 줄인다.
+    agy_available = is_agy_available()
+    agy_executor = None
+    agy_status_future = None
+    if agy_available:
+        agy_executor = ThreadPoolExecutor(max_workers=1)
+        agy_status_future = agy_executor.submit(fetch_agy_status)
+
     # 헤더
     print()
     print(c(Colors.BOLD, "  Claude 계정 목록"))
@@ -407,11 +420,6 @@ def cmd_list():
                     print(f"      {c(Colors.DIM, '토큰')} {c(Colors.YELLOW, '1시간 내 만료')}")
 
     # ── AGY (Antigravity / Gemini) ─────────────────────────────────
-    from ..agy_provider import (
-        is_agy_available, fetch_agy_status, load_agy_index,
-        get_current_agy_email, sync_active_agy_snapshot,
-    )
-
     def _print_agy_usage(agy_status):
         if agy_status.get("status") == "ok":
             windows = agy_status.get("windows") or []
@@ -437,12 +445,14 @@ def cmd_list():
         else:
             print(f"      {c(Colors.RED, '● 확인 실패')} - {c(Colors.YELLOW, 'agy 로그인 또는 상태 확인 필요')}")
 
-    if is_agy_available():
+    if agy_available:
         sync_active_agy_snapshot()
         agy_index = load_agy_index()
         agy_accounts = agy_index.get("accounts", [])
         current_agy_email = get_current_agy_email()
-        agy_status = fetch_agy_status()
+        agy_status = agy_status_future.result() if agy_status_future is not None else fetch_agy_status()
+        if agy_executor is not None:
+            agy_executor.shutdown(wait=False)
 
         print()
         print(f"  {c(Colors.DIM, 'AGY')}")

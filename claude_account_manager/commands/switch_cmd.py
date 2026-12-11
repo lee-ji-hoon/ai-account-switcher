@@ -84,6 +84,14 @@ def cmd_switch(account_id=None):
                             pass
                 return (acc["id"], None, TokenStatus.NO_TOKEN)
 
+        # AGY 사용량 조회를 Claude 조회와 동시에 시작해 대기 시간을 숨긴다.
+        agy_available = is_agy_available()
+        agy_executor = None
+        agy_status_future = None
+        if agy_available:
+            agy_executor = ThreadPoolExecutor(max_workers=1)
+            agy_status_future = agy_executor.submit(fetch_agy_status, include_credits=False)
+
         # 계정별 사용량 병렬 조회 (각 계정은 서로 다른 토큰 사용 → rate limit 독립)
         max_workers = min(len(index["accounts"]), 8)
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
@@ -244,13 +252,15 @@ def cmd_switch(account_id=None):
                         _print_codex_rows(rows)
 
         agy_accounts = []
-        if is_agy_available():
+        if agy_available:
             sync_active_agy_snapshot()
             agy_index = load_agy_index()
             agy_accounts = agy_index.get("accounts", [])
             current_agy_email = get_current_agy_email()
             if agy_accounts or current_agy_email:
-                agy_status = fetch_agy_status()
+                agy_status = agy_status_future.result() if agy_status_future is not None else fetch_agy_status(include_credits=False)
+                if agy_executor is not None:
+                    agy_executor.shutdown(wait=False)
                 print()
                 print(f"  {c(Colors.DIM, 'AGY')}")
                 if agy_accounts:
@@ -294,6 +304,8 @@ def cmd_switch(account_id=None):
                                     if rem > 0:
                                         reset_suffix = f" | ⏱ {_fmt_secs(rem)}"
                                 print(f"      {c(Colors.DIM, _pad_label(row['label'], max_w))} {bar} {c(color, f'{round(used_pct)}%')}{reset_suffix}")
+        if agy_executor is not None:
+            agy_executor.shutdown(wait=False)
 
         print(c(Colors.DIM, "  " + "─" * 55))
 
