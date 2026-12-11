@@ -12,6 +12,9 @@ from ..account import is_same_account, _is_real_org
 from ..codex_provider import (
     is_codex_available, load_codex_index, get_current_codex_account_id, remove_codex_account,
 )
+from ..agy_provider import (
+    is_agy_available, load_agy_index, get_current_agy_email, remove_agy_account,
+)
 from ..logger import log
 
 
@@ -70,6 +73,22 @@ def cmd_remove(account_id=None):
                     plan_badge = c(Colors.DIM, f"[{acc.get('plan', '?')}]")
                     print(f"  [{j}] {marker} {acc['name']} {plan_badge}")
 
+        # AGY 섹션
+        agy_accounts = []
+        if is_agy_available():
+            agy_index = load_agy_index()
+            agy_accounts = agy_index.get("accounts", [])
+            if agy_accounts:
+                current_agy_email = get_current_agy_email()
+                print()
+                print(f"  {c(Colors.DIM, 'AGY')}")
+                for k, acc in enumerate(agy_accounts, claude_count + len(codex_accounts) + 1):
+                    is_current_agy = bool(current_agy_email and acc.get("email") == current_agy_email)
+                    marker = c(Colors.GREEN, "●") if is_current_agy else " "
+                    print(f"  [{k}] {marker} {acc['name']} {c(Colors.DIM, '[AGY]')}")
+                    if acc.get("email"):
+                        print(f"      {c(Colors.DIM, acc['email'])}")
+
         print(c(Colors.DIM, "  " + "─" * 55))
         print(f"  {c(Colors.DIM, '번호를 입력하세요 (취소: q)')}: ", end="", flush=True)
 
@@ -86,10 +105,11 @@ def cmd_remove(account_id=None):
 
         try:
             idx = int(choice) - 1
-            total_count = claude_count + len(codex_accounts)
+            codex_end = claude_count + len(codex_accounts)
+            total_count = codex_end + len(agy_accounts)
             if 0 <= idx < claude_count:
                 account_id = index["accounts"][idx]["id"]
-            elif claude_count <= idx < total_count:
+            elif claude_count <= idx < codex_end:
                 codex_acc = codex_accounts[idx - claude_count]
                 print()
                 print(c(Colors.YELLOW, "  정말 삭제하시겠습니까?"))
@@ -108,6 +128,28 @@ def cmd_remove(account_id=None):
                 ok, result = remove_codex_account(codex_acc)
                 if ok:
                     print(f"계정 삭제 완료: {codex_acc['name']} (Codex)")
+                else:
+                    print(c(Colors.RED, f"삭제 실패: {result}"))
+                return ok
+            elif codex_end <= idx < total_count:
+                agy_acc = agy_accounts[idx - codex_end]
+                print()
+                print(c(Colors.YELLOW, "  정말 삭제하시겠습니까?"))
+                print(f"  계정: {agy_acc['name']} (AGY)")
+                print(c(Colors.DIM, "  " + "─" * 40))
+                print(f"  {c(Colors.DIM, 'y/n (기본: n)')}: ", end="", flush=True)
+                try:
+                    confirm = input().strip().lower()
+                except (EOFError, KeyboardInterrupt):
+                    print("\n취소됨")
+                    return False
+                if confirm not in ('y', 'yes'):
+                    print("취소됨")
+                    return False
+                log("WARN", f"[agy:{agy_acc.get('id','?')}] 계정 삭제 실행 ({agy_acc.get('email','?')}, actor={_remove_actor()})")
+                ok, result = remove_agy_account(agy_acc)
+                if ok:
+                    print(f"계정 삭제 완료: {agy_acc['name']} (AGY)")
                 else:
                     print(c(Colors.RED, f"삭제 실패: {result}"))
                 return ok

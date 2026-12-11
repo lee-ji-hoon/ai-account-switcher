@@ -1,6 +1,9 @@
 """AGY (Antigravity / Gemini) provider 단위 테스트 및 list_cmd 렌더링 검증."""
+import base64
 import io
 import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from contextlib import ExitStack, redirect_stdout
 from datetime import datetime, timedelta, timezone
@@ -167,8 +170,93 @@ class AgyProviderCommandTest(unittest.TestCase):
         self.assertIsNone(failed["remaining_credits"])
 
 
+class AgyAccountStorageTest(unittest.TestCase):
+    def _make_raw(self, email, expiry="2099-01-01T00:00:00Z", token="tok"):
+        payload = {
+            "auth_method": "google_oauth",
+            "id_token_email": email,
+            "token": {"access_token": token, "expiry": expiry},
+        }
+        return "go-keyring-base64:" + base64.b64encode(json.dumps(payload).encode("utf-8")).decode("ascii")
+
+    def _patched_storage(self, tmp):
+        accounts_dir = Path(tmp) / "accounts"
+        index_file = accounts_dir / "index.json"
+        stack = ExitStack()
+        stack.enter_context(mock.patch.object(agy_provider, "AGY_ACCOUNTS_DIR", accounts_dir))
+        stack.enter_context(mock.patch.object(agy_provider, "AGY_INDEX_FILE", index_file))
+        return stack, accounts_dir
+
+    def test_add_switch_and_remove_agy_accounts(self):
+        with TemporaryDirectory() as tmp:
+            stack, _ = self._patched_storage(tmp)
+            keychain = {"value": self._make_raw("a@example.com", token="tok-a")}
+
+            def read_kc():
+                return keychain["value"]
+
+            def write_kc(val):
+                keychain["value"] = val
+                return True
+
+            with stack:
+                with mock.patch.object(agy_provider, "read_agy_keychain_raw", side_effect=read_kc), \
+                     mock.patch.object(agy_provider, "write_agy_keychain_raw", side_effect=write_kc):
+                    ok, _ = agy_provider.add_agy_account("계정A")
+                    self.assertTrue(ok)
+
+                    keychain["value"] = self._make_raw("b@example.com", token="tok-b")
+                    ok, _ = agy_provider.add_agy_account("계정B")
+                    self.assertTrue(ok)
+
+                    accounts = agy_provider.load_agy_index()["accounts"]
+                    self.assertEqual([a["email"] for a in accounts], ["a@example.com", "b@example.com"])
+
+                    ok, msg = agy_provider.switch_agy_account(accounts[0])
+                    self.assertTrue(ok, msg)
+                    self.assertEqual(agy_provider.get_current_agy_email(), "a@example.com")
+
+                    ok, _ = agy_provider.remove_agy_account(accounts[1])
+                    self.assertTrue(ok)
+                    self.assertEqual(len(agy_provider.load_agy_index()["accounts"]), 1)
+
+    def test_switch_rolls_back_on_readback_mismatch(self):
+        with TemporaryDirectory() as tmp:
+            stack, _ = self._patched_storage(tmp)
+            orig_raw = self._make_raw("orig@example.com", token="orig")
+            target_raw = self._make_raw("target@example.com", token="target")
+            writes = []
+
+            with stack:
+                with mock.patch.object(agy_provider, "read_agy_keychain_raw", return_value=target_raw):
+                    agy_provider.add_agy_account("타겟")
+                target_acc = agy_provider.load_agy_index()["accounts"][0]
+
+                with mock.patch.object(agy_provider, "read_agy_keychain_raw", return_value=orig_raw), \
+                     mock.patch.object(agy_provider, "write_agy_keychain_raw", side_effect=lambda v: (writes.append(v), True)[1]):
+                    ok, msg = agy_provider.switch_agy_account(target_acc)
+                self.assertFalse(ok)
+                self.assertIn("readback", msg)
+                self.assertEqual(writes, [target_raw, orig_raw])
+
+    def test_sync_rejects_downgrade_and_updates_newer_token(self):
+        with TemporaryDirectory() as tmp:
+            stack, accounts_dir = self._patched_storage(tmp)
+            newer = self._make_raw("a@example.com", expiry="2099-02-01T00:00:00Z", token="new")
+            older = self._make_raw("a@example.com", expiry="2099-01-01T00:00:00Z", token="old")
+            with stack:
+                with mock.patch.object(agy_provider, "read_agy_keychain_raw", return_value=newer):
+                    agy_provider.add_agy_account("A")
+                acc_id = agy_provider.load_agy_index()["accounts"][0]["id"]
+                snap_path = accounts_dir / f"cred_{acc_id}.json"
+
+                with mock.patch.object(agy_provider, "read_agy_keychain_raw", return_value=older):
+                    self.assertFalse(agy_provider.sync_active_agy_snapshot())
+                self.assertEqual(json.loads(snap_path.read_text())["raw"], newer)
+
+
 class AgyListRenderTest(unittest.TestCase):
-    def _render_list(self, agy_status):
+    def _render_list(self, agy_status, agy_accounts=None, current_email=""):
         stdout = io.StringIO()
         with ExitStack() as stack:
             stack.enter_context(mock.patch.object(list_cmd, "load_index", return_value={"accounts": []}))
@@ -176,6 +264,9 @@ class AgyListRenderTest(unittest.TestCase):
             stack.enter_context(mock.patch("claude_account_manager.codex_provider.is_codex_available", return_value=False))
             stack.enter_context(mock.patch("claude_account_manager.grok_provider.is_grok_available", return_value=False))
             stack.enter_context(mock.patch("claude_account_manager.agy_provider.is_agy_available", return_value=True))
+            stack.enter_context(mock.patch("claude_account_manager.agy_provider.sync_active_agy_snapshot", return_value=False))
+            stack.enter_context(mock.patch("claude_account_manager.agy_provider.load_agy_index", return_value={"accounts": agy_accounts or []}))
+            stack.enter_context(mock.patch("claude_account_manager.agy_provider.get_current_agy_email", return_value=current_email))
             stack.enter_context(mock.patch("claude_account_manager.agy_provider.fetch_agy_status", return_value=agy_status))
             stack.enter_context(redirect_stdout(stdout))
             list_cmd.cmd_list()
