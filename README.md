@@ -2,7 +2,7 @@
 
 [한국어](README.ko.md)
 
-One place to monitor and switch accounts for AI coding CLIs. The current CLI plugin supports Claude Code and Codex; the native macOS menu-bar prototype reads live usage from Claude, Codex, Grok, and Gemini through Antigravity (`agy`).
+One place to monitor and switch accounts for AI coding CLIs. The current CLI plugin switches Claude Code and Codex accounts and also displays Grok status and Antigravity (`agy`) usage/credits in `/account:list`; the native macOS menu-bar prototype reads live usage from Claude, Codex, Grok, and Gemini through Antigravity (`agy`).
 
 ## macOS menu-bar app
 

@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [3.1.0] - 2026-12-11
+
+### Added
+- **AGY(Antigravity) 사용량·크레딧 조회** — 플러그인 `list`(`/account:list`)에 AGY 섹션을 추가했다. `agy --print "/usage"`와 `"/credits"` JSON을 병렬 조회해 모델 그룹별 5시간·주간 사용률, 재설정까지 남은 시간, 잔여 크레딧을 allowlist 필드로만 표시한다.
+
+### Documentation
+- `README.md`와 `README.ko.md`에 CLI 플러그인 `/account:list`의 Antigravity(`agy`) 사용량·크레딧 조회 지원을 반영했다.
+
 ## [3.0.4] - 2026-09-10
 
 ### Fixed
