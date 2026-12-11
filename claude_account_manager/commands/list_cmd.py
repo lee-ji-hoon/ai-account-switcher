@@ -404,6 +404,38 @@ def cmd_list():
                 elif ts == "expiring":
                     print(f"      {c(Colors.DIM, '토큰')} {c(Colors.YELLOW, '1시간 내 만료')}")
 
+    # ── AGY (Antigravity / Gemini) ─────────────────────────────────
+    from ..agy_provider import is_agy_available, fetch_agy_status
+
+    if is_agy_available():
+        agy_status = fetch_agy_status()
+        print()
+        print(f"  {c(Colors.DIM, 'AGY')}")
+        if agy_status.get("status") == "ok":
+            print(f"    {c(Colors.GREEN, '●')} Antigravity {c(Colors.CYAN, '[AGY]')}")
+            windows = agy_status.get("windows") or []
+            if windows:
+                now_utc = datetime.now(timezone.utc)
+                max_w = max(_disp_len(row["label"]) for row in windows)
+                for row in windows:
+                    used_pct = float(row.get("used_percent", 0.0))
+                    bar = make_progress_bar(used_pct, width=12)
+                    reset_suffix = ""
+                    reset_at = row.get("reset_at")
+                    if reset_at is not None:
+                        remaining = reset_at - now_utc
+                        if remaining.total_seconds() > 0:
+                            hours = int(remaining.total_seconds() // 3600)
+                            minutes = int((remaining.total_seconds() % 3600) // 60)
+                            reset_suffix = f" | {c(Colors.CYAN, '⏱')} {hours}h {minutes}m"
+                    padded = _pad_label(row["label"], max_w)
+                    print(f"      {c(Colors.DIM, padded)} {bar} {round(used_pct)}%{reset_suffix}")
+            remaining_credits = agy_status.get("remaining_credits")
+            if remaining_credits is not None:
+                print(f"      {c(Colors.DIM, '크레딧')} {remaining_credits}")
+        else:
+            print(f"    {c(Colors.RED, '● 확인 실패')} - {c(Colors.YELLOW, 'agy 로그인 또는 상태 확인 필요')}")
+
     print(c(Colors.DIM, "  " + "─" * 55))
 
     if not current_email:
