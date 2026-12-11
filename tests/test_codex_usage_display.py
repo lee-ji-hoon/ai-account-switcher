@@ -102,6 +102,12 @@ class CodexUsageDisplayTest(unittest.TestCase):
                     return_value="ok",
                 )
             )
+            stack.enter_context(
+                patch("claude_account_manager.grok_provider.is_grok_available", return_value=False)
+            )
+            stack.enter_context(
+                patch("claude_account_manager.agy_provider.is_agy_available", return_value=False)
+            )
             stack.enter_context(redirect_stdout(stdout))
             list_cmd.cmd_list()
 
