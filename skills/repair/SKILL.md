@@ -1,5 +1,6 @@
 ---
 description: Diagnose and repair plugin installation issues. Triggered by "repair", "fix", "troubleshoot", "check installation".
+disable-model-invocation: true
 allowed-tools: [Bash, Read, Edit]
 ---
 

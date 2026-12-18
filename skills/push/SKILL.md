@@ -1,5 +1,6 @@
 ---
 description: Push account data to Telegram (sync to another Mac). Triggered by "push accounts", "push", "sync to other Mac".
+disable-model-invocation: true
 allowed-tools: [Bash]
 ---
 

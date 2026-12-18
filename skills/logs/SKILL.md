@@ -1,5 +1,6 @@
 ---
 description: View token refresh logs. Triggered by "logs", "refresh history", "401 error", "token logs".
+disable-model-invocation: true
 argument-hint: [export|path]
 allowed-tools: [Bash]
 ---
