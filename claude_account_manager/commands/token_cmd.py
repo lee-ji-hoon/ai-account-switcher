@@ -10,7 +10,7 @@ from ..config import ACCOUNTS_DIR, SOFT_BLOCK_TTL_HOURS
 from ..ui import c, Colors
 from ..storage import load_index, save_index, get_current_account
 from ..keychain import get_keychain_credential
-from ..token import TokenStatus, check_token_status, refresh_access_token, persist_credential_file, is_token_expiring_soon, is_token_expired, is_token_fresh, is_credential_valid, classify_refresh_error, RefreshError
+from ..token import TokenStatus, check_token_status, refresh_access_token, refresh_stored_credential, persist_credential_file, is_token_expiring_soon, is_token_expired, is_token_fresh, is_credential_valid, classify_refresh_error, RefreshError
 from ..api import _fetch_usage_from_api
 from ..account import detect_plan_from_credential, is_same_account
 from ..owner import credential_matches_slot
@@ -48,7 +48,7 @@ def _set_soft_block(acc, reason):
     log("INFO", f"[{acc['id']}] soft-block 설정 ({SOFT_BLOCK_TTL_HOURS}시간 TTL, reason={reason})")
 
 
-def _safe_refresh_credential(credential_path, acc_id, skip_fresh_check=False):
+def _safe_refresh_credential(credential_path, acc_id, skip_fresh_check=False, rejected_access_token=None):
     """파일 락을 사용하여 credential을 안전하게 갱신
 
     동시에 여러 프로세스가 같은 refresh token을 사용하는 것을 방지합니다.
@@ -58,6 +58,7 @@ def _safe_refresh_credential(credential_path, acc_id, skip_fresh_check=False):
         credential_path: credential 파일 경로 (Path 객체)
         acc_id: 계정 ID (로깅용)
         skip_fresh_check: True이면 토큰 신선도 체크를 건너뛰고 항상 갱신 시도
+        rejected_access_token: API가 401로 거절한 토큰. 파일이 이미 다른 토큰이면 갱신하지 않고 그 토큰을 반환
 
     Returns:
         tuple: (new_credential or None, error_message or None)
@@ -72,10 +73,10 @@ def _safe_refresh_credential(credential_path, acc_id, skip_fresh_check=False):
     lock_fd = None
 
     try:
-        # 1. 락 파일 열기 및 non-blocking 락 획득 시도
+        # 1. 락 획득. 전환은 기다린다: 갱신 중인 파일을 읽으면 이미 소비된 토큰을 Keychain에 넣는다.
         lock_fd = open(lock_path, "w")
         try:
-            fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(lock_fd, fcntl.LOCK_EX if skip_fresh_check else fcntl.LOCK_EX | fcntl.LOCK_NB)
         except (IOError, OSError):
             # 다른 프로세스가 갱신 중 → 스킵
             log("INFO", f"[{acc_id}] 락 획득 실패 → 다른 프로세스 갱신 중")
@@ -88,7 +89,11 @@ def _safe_refresh_credential(credential_path, acc_id, skip_fresh_check=False):
             return None, "credential 파일 읽기 실패"
 
         # 3. 토큰 신선도 체크 (잔여 > 7시간이면 최근 갱신된 것)
-        if not skip_fresh_check:
+        if rejected_access_token is not None:
+            if credential.get("claudeAiOauth", {}).get("accessToken") != rejected_access_token:
+                log("INFO", f"[{acc_id}] 다른 프로세스가 이미 갱신함 → 저장된 토큰 사용")
+                return credential, "skip:rotated"
+        elif not skip_fresh_check:
             if is_token_fresh(credential):
                 log("INFO", f"[{acc_id}] 토큰 신선 → 스킵")
                 return credential, "skip:fresh"
@@ -130,15 +135,11 @@ def _safe_refresh_credential(credential_path, acc_id, skip_fresh_check=False):
         return None, error
 
     finally:
-        # 락 해제 및 정리
+        # 락 해제. 락 파일을 지우면 다음 프로세스가 새 파일로 락을 따로 잡으므로 남겨 둔다.
         if lock_fd is not None:
             try:
                 fcntl.flock(lock_fd, fcntl.LOCK_UN)
                 lock_fd.close()
-            except Exception:
-                pass
-            try:
-                lock_path.unlink(missing_ok=True)
             except Exception:
                 pass
 
@@ -366,10 +367,6 @@ def cmd_refresh_all():
                             lock_fd.close()
                         except Exception:
                             pass
-                        try:
-                            lock_path.unlink(missing_ok=True)
-                        except Exception:
-                            pass
 
                 if not stored:
                     skipped_count += 1
@@ -399,7 +396,7 @@ def cmd_refresh_all():
             skipped_count += 1
             continue
 
-        new_credential, error = _safe_refresh_credential(credential_path, acc["id"])
+        new_credential, error = refresh_stored_credential(credential_path, acc["id"])
 
         if error and error.startswith("skip:"):
             # 스킵된 경우 (락 획득 실패 또는 이미 신선한 토큰)
@@ -536,7 +533,7 @@ def cmd_refresh_expiring(hours=1):
         log_token_info(acc["id"], credential, "만료 임박 감지 ")
 
         # 안전한 갱신 (파일 락 + 신선도 체크)
-        new_credential, error = _safe_refresh_credential(credential_path, acc["id"])
+        new_credential, error = refresh_stored_credential(credential_path, acc["id"])
 
         if error and error.startswith("skip:"):
             continue
