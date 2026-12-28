@@ -1,5 +1,6 @@
 ---
 description: Check OAuth token status. Triggered by "check token", "token status", "token check".
+disable-model-invocation: true
 allowed-tools: [Bash]
 ---
 

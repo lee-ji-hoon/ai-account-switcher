@@ -10,8 +10,7 @@ from ..config import ACCOUNTS_DIR
 from ..ui import c, Colors, make_progress_bar, format_time_remaining, claude_usage_rows
 from ..storage import load_index, save_index, load_claude_json, save_claude_json, get_current_account
 from ..keychain import get_keychain_credential, set_keychain_credential
-from ..token import RefreshError, TokenStatus, classify_refresh_error, is_credential_valid
-from .token_cmd import _safe_refresh_credential
+from ..token import RefreshError, TokenStatus, classify_refresh_error, is_credential_valid, refresh_stored_credential
 from ..logger import log
 from ..account import estimate_plan, is_same_account, _is_real_org, sync_organization_names
 from ..api import _fetch_usage_from_api, fetch_organization
@@ -454,7 +453,7 @@ def cmd_switch(account_id=None):
     if credential_file:
         credential_path = ACCOUNTS_DIR / credential_file
         if credential_path.exists():
-            new_credential, error = _safe_refresh_credential(credential_path, account['id'], skip_fresh_check=True)
+            new_credential, error = refresh_stored_credential(credential_path, account['id'], skip_fresh_check=True)
             if new_credential is not None and not error:
                 token_status = "refreshed"
                 log("INFO", f"switch: 토큰 갱신 성공 ({account['name']})")

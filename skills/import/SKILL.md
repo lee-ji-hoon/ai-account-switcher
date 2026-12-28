@@ -1,5 +1,6 @@
 ---
 description: Import account from another machine. Triggered by "import account", "import".
+disable-model-invocation: true
 argument-hint: [JSON or file path]
 allowed-tools: [Bash, AskUserQuestion]
 ---

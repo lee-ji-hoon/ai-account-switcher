@@ -3,6 +3,8 @@ OAuth token management: expiration, refresh, status checking
 """
 import json
 import os
+import subprocess
+import sys
 import tempfile
 import time
 import urllib.request
@@ -351,6 +353,35 @@ def refresh_access_token(credential=None, credential_file=None):
 
     # 모든 재시도 소진
     return None, last_error or "알 수 없는 오류"
+
+
+def refresh_stored_credential(credential_path, acc_id, skip_fresh_check=False, rejected_access_token=None):
+    """저장된 계정의 토큰을 독립 프로세스(refresh_worker)에서 갱신하고 결과를 기다린다.
+
+    Returns:
+        tuple: _safe_refresh_credential과 동일한 (credential or None, error or None)
+    """
+    request = json.dumps({
+        "credentialPath": str(Path(credential_path).resolve()),
+        "accountId": acc_id,
+        "skipFreshCheck": skip_fresh_check,
+        "rejectedAccessToken": rejected_access_token,
+    })
+    try:
+        # 토큰은 ps에 보이는 인자가 아니라 pipe로만 주고받는다.
+        completed = subprocess.run(
+            [sys.executable, "-m", "claude_account_manager.refresh_worker"],
+            input=request,
+            stdout=subprocess.PIPE,
+            text=True,
+            cwd=str(Path(__file__).resolve().parent.parent),
+            start_new_session=True,
+        )
+        new_credential, error = json.loads(completed.stdout)
+    except (OSError, ValueError) as e:
+        log("ERROR", f"[{acc_id}] refresh worker 실패: {type(e).__name__}")
+        return None, "refresh worker 실패"
+    return new_credential, error
 
 
 def check_token_status(credential=None, auto_refresh=True):

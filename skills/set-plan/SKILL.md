@@ -1,5 +1,6 @@
 ---
 description: Manually set an account's Plan. Triggered by "set plan", "change plan", "update plan".
+disable-model-invocation: true
 argument-hint: [account ID] [Plan]
 allowed-tools: [Bash, AskUserQuestion]
 ---

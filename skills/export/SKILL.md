@@ -1,5 +1,6 @@
 ---
 description: Export current account info (for transferring to another machine). Triggered by "export account", "export".
+disable-model-invocation: true
 allowed-tools: [Bash]
 ---
 

@@ -1,5 +1,6 @@
 ---
 description: Pull account data from Telegram (pushed from another Mac). Triggered by "pull accounts", "pull", "sync accounts".
+disable-model-invocation: true
 argument-hint: [file path]
 allowed-tools: [Bash]
 ---

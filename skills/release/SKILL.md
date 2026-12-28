@@ -1,5 +1,6 @@
 ---
 description: Release a new version (version update -> test -> develop commit -> main merge -> tag). Triggered by "release", "deploy", "publish release".
+disable-model-invocation: true
 argument-hint: [version] (e.g. 2.2.0)
 allowed-tools: [Bash, Read, Edit, AskUserQuestion]
 ---

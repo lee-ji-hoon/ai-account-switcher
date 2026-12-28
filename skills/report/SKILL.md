@@ -1,5 +1,6 @@
 ---
 description: Create a bug report GitHub Issue. Triggered by "bug report", "report bug", "create issue", "report".
+disable-model-invocation: true
 allowed-tools: [Bash]
 ---
 

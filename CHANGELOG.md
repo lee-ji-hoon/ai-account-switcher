@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## [3.3.1] - 2026-12-28
+
+### Fixed
+- **`/login`으로 계정을 추가한 뒤 이전 계정이 만료되는 문제** — 저장된 계정의 토큰 갱신과 저장을 독립 프로세스에서 끝까지 실행한다. 훅 제한 시간이나 Ctrl+C로 갱신이 중간에 끊겨도 한 번만 쓸 수 있는 refresh token의 새 값을 잃지 않는다.
+- **같은 토큰의 중복 갱신 방지** — `list`와 `switch`가 401을 받았을 때도 훅과 같은 잠금을 쓰고, 다른 프로세스가 이미 갱신했으면 저장된 새 토큰을 사용한다.
+
+### Changed
+- **계정 관리 스킬 12개의 모델 자동 호출 중지** — `list`와 `switch`를 뺀 스킬은 사용자가 슬래시 명령으로 직접 부를 때만 실행된다.
+
+### Documentation
+- `README.md`와 `README.ko.md`의 자동 토큰 갱신 설명에 중단되어도 새 토큰을 저장하는 동작을 추가했다.
+
 ## [3.3.0] - 2026-12-11
 
 ### Added

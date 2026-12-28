@@ -1,5 +1,6 @@
 ---
 description: Save the currently logged-in account. Triggered by "add account", "save account", "register account".
+disable-model-invocation: true
 argument-hint: [name]
 allowed-tools: [Bash, AskUserQuestion]
 ---

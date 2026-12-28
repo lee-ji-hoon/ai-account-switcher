@@ -1,5 +1,6 @@
 ---
 description: Delete a saved account. Triggered by "remove account", "delete account", "unregister account".
+disable-model-invocation: true
 argument-hint: [account ID]
 allowed-tools: [Bash, AskUserQuestion]
 ---

@@ -15,7 +15,7 @@ import time as _time
 from .config import STATS_CACHE, CLAUDE_DIR, ACCOUNT_USAGE_CACHE, USAGE_CACHE_TTL
 from .storage import load_claude_json
 from .keychain import get_keychain_credential
-from .token import TokenStatus, refresh_access_token
+from .token import TokenStatus, refresh_access_token, refresh_stored_credential
 
 
 def get_today_usage():
@@ -371,11 +371,23 @@ def _fetch_usage_from_api(
                 if include_token_status:
                     return None, TokenStatus.EXPIRED
                 return None
-            refresh_credential = None if from_keychain else credential
-            new_credential, refresh_error = refresh_access_token(
-                refresh_credential,
-                credential_file=credential_file,
-            )
+            if credential_file:
+                new_credential, refresh_error = refresh_stored_credential(
+                    credential_file,
+                    credential_file.stem[len("credential_"):],
+                    rejected_access_token=access_token,
+                )
+                if refresh_error and refresh_error.startswith("skip:"):
+                    if new_credential is None:
+                        if include_token_status:
+                            return None, TokenStatus.ERROR
+                        return None
+                    refresh_error = None
+            else:
+                new_credential, refresh_error = refresh_access_token(
+                    None if from_keychain else credential,
+                    credential_file=None,
+                )
             if new_credential:
                 if refresh_error:
                     if include_token_status:
