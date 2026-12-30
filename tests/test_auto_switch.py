@@ -620,49 +620,115 @@ class SetupTokenSwitchTest(AutoSwitchTestCase):
 
     def expire_login(self, minutes, in_file="home-access", file_lasts=0):
         """Keychain의 로그인은 minutes분 뒤 만료되고, home의 파일에는 그보다 file_lasts밀리초 뒤에 만료되는 in_file 토큰이 있다."""
-        login = _login_credential("home")
+        login = dict(_login_credential("home"), mcpOAuth={"server": "now"})
         login["claudeAiOauth"]["expiresAt"] = int((time.time() + minutes * 60) * 1000)
         self.write_keychain(dict(self.keychain(), **{LOGIN_KEY: json.dumps(login)}))
         login["claudeAiOauth"].update(accessToken=in_file, expiresAt=login["claudeAiOauth"]["expiresAt"] + file_lasts)
         self.write_credential("home", login)
+        (self.home / "expired.json").write_text(json.dumps(["home-access"] if minutes < 0 else []))
+
+    def set_owner(self, name):
+        """home-access 토큰의 주인을 확인한 기록. name이 None이면 확인한 적이 없다."""
+        (self.accounts / ".token-owner-cache.json").write_text(json.dumps({} if name is None else {
+            sha256(b"home-access").hexdigest()[:16]:
+                {"uuid": name + "-uuid", "email": name + "@example.test", "org_uuid": ""}}))
+
+    def judge_again(self):
+        """활성 setup-token 계정이 한도에 닿은 때의 판정."""
+        self.write_setup_token_usage(100, 100)
+        self.age_state(checkedAt=60)
+        return self.judge()
 
     def test_login_that_expired_while_it_was_not_used_is_replaced(self):
         """활성이 setup-token이면 /login 토큰을 갱신할 claude가 없을 수 있어, 만료된 것을 기다리면 계속 멈춘다."""
-        self.configure(accounts={SETUP_TOKEN: {"use": True}})
-        for active, minutes, expected in ((SETUP_TOKEN, -1, self.WORK_LOGIN),
-                                          (SETUP_TOKEN, 3, self.HOME_LOGIN[:2] + (SETUP_TOKEN,)),
-                                          (None, -1, self.HOME_LOGIN)):
-            with self.subTest(active=active, minutes=minutes):
+        self.configure(accounts={SETUP_TOKEN: {"use": True}, "home": {"use": False}})
+        for minutes, expected in ((-1, self.WORK_LOGIN), (3, self.HOME_LOGIN[:2] + (SETUP_TOKEN,))):
+            with self.subTest(minutes=minutes):
                 self.write_accounts()
-                self.activate() if active else self.active_file.unlink()
+                self.activate()
                 self.expire_login(minutes, "home-older-access", file_lasts=-1)
-                self.write_setup_token_usage(100, 100)
-                self.age_state(checkedAt=60)
-                reason = self.judge()
+                reason = self.judge_again()
                 self.assertEqual(expected, self.logged_in(), reason)
                 self.assertEqual(expected == self.WORK_LOGIN,
                                  self.credential("home")["accessToken"] == "home-access")
 
-    def test_login_of_unknown_owner_is_replaced_only_when_it_expired_and_is_already_saved(self):
-        self.configure(accounts={SETUP_TOKEN: {"use": True}})
-        self.write_setup_token_usage(100, 100)
-        (self.home / "expired.json").write_text(json.dumps(["home-access"]))
-        for minutes, in_file, file_lasts, is_replaced in (
-            (-1, "home-older-access", -1, False),
-            (-1, "home-other-access", 1, False),
-            (60, "home-access", 0, False),
-            (-1, "home-access", 0, True),
+    def test_expired_login_is_replaced_only_when_no_token_is_lost(self):
+        self.configure(accounts={SETUP_TOKEN: {"use": True}, "home": {"use": False}})
+        for owner, minutes, in_file, file_lasts, is_replaced in (
+            (None, -1, "home-older-access", -1, False),
+            (None, -1, "home-other-access", 1, False),
+            (None, 60, "home-access", 0, False),
+            ("stranger", -1, "home-access", 0, False),
+            (None, -1, "home-access", 0, True),
         ):
-            with self.subTest(minutes=minutes, in_file=in_file):
+            with self.subTest(owner=owner, minutes=minutes, in_file=in_file):
                 self.write_accounts()
                 self.activate()
                 self.expire_login(minutes, in_file, file_lasts)
-                (self.accounts / ".token-owner-cache.json").unlink()
-                self.age_state(checkedAt=60)
-                reason = self.judge()
+                (self.home / "expired.json").write_text(json.dumps(["home-access"]))
+                self.set_owner(owner)
+                reason = self.judge_again()
                 self.assertEqual(self.WORK_LOGIN if is_replaced else self.HOME_LOGIN[:2] + (SETUP_TOKEN,),
                                  self.logged_in(), reason)
                 self.assertEqual(in_file, self.credential("home")["accessToken"])
+
+    def test_expired_login_is_renewed_when_it_is_the_only_place_to_go(self):
+        self.configure(accounts={SETUP_TOKEN: {"use": True}, "work": {"use": False}, "spare": {"use": False}})
+        self.use(home=[10, 10])
+        self.activate()
+        self.expire_login(-1)
+        reason = self.judge_again()
+        self.assertEqual(("home", "home-access-2", None), self.logged_in(), reason)
+        self.assertEqual("home-access-2", self.credential("home")["accessToken"])
+        self.assertEqual({"server": "now"}, self.login_item()["mcpOAuth"])
+
+    def test_login_that_something_else_may_renew_is_not_renewed(self):
+        self.configure(accounts={SETUP_TOKEN: {"use": True}, "work": {"use": False}, "spare": {"use": False}})
+        self.use(home=[10, 10])
+        lease = self.home / "cc-fleet" / "lease" / "home.lock"
+        lease.parent.mkdir(parents=True)
+        for name, active, minutes, owner in (
+            ("아직 만료 전", SETUP_TOKEN, 3, "home"), ("활성이 /login", None, -1, "home"),
+            ("컨테이너가 갱신", SETUP_TOKEN, -1, "home"), ("주인이 다름", SETUP_TOKEN, -1, "stranger"),
+        ):
+            with self.subTest(name):
+                self.write_accounts()
+                self.activate() if active else self.active_file.unlink()
+                self.expire_login(minutes)
+                self.set_owner(owner)
+                lease.touch() if name == "컨테이너가 갱신" else lease.exists() and lease.unlink()
+                reason = self.judge_again()
+                self.assertNotIn("/v1/oauth/token", self.network(), reason)
+                self.assertEqual(self.HOME_LOGIN[:2] + (active,), self.logged_in(), reason)
+
+    def test_refused_renewal_of_the_login_changes_nothing_and_is_not_repeated(self):
+        self.configure(accounts={SETUP_TOKEN: {"use": True}, "work": {"use": False}, "spare": {"use": False}})
+        self.use(home=[10, 10])
+        (self.home / "refused.json").write_text(json.dumps(["home"]))
+        self.activate()
+        self.expire_login(-1)
+        before = self.keychain(), self.credential("home")
+        for _ in range(2):
+            reason = self.judge_again()
+            self.assertEqual(before, (self.keychain(), self.credential("home")), reason)
+            self.assertEqual(self.HOME_LOGIN[:2] + (SETUP_TOKEN,), self.logged_in(), reason)
+        self.assertEqual(1, self.network().count("/v1/oauth/token"))
+
+    def test_nothing_is_switched_when_the_renewed_login_cannot_be_saved(self):
+        self.configure(accounts={SETUP_TOKEN: {"use": True}})
+        for name, env in (("Keychain", {"FAKE_KEYCHAIN_DISCARDS_WRITES": "1"}), ("계정 파일", {})):
+            with self.subTest(name):
+                self.write_accounts()
+                self.activate()
+                self.expire_login(-1)
+                if name == "계정 파일":
+                    (self.accounts / "credential_home.json").unlink()
+                    (self.accounts / "credential_home.json").mkdir()
+                self.write_setup_token_usage(100, 100)
+                self.age_state(checkedAt=60)
+                self.assertIn("갱신했지만 저장하지 못해", self.judge(env=env))
+                self.assertEqual(("home", SETUP_TOKEN), self.logged_in()[::2])
+                self.assertTrue(self.logged_in()[1].startswith("home"))
 
     def test_active_one_is_kept_unless_it_is_used_for_auto_switching(self):
         self.activate()

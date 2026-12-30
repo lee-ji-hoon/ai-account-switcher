@@ -23,7 +23,10 @@ from .provider_switch import LOGIN_CHANGED, switch_provider
 from .setup_token import SetupTokenError, active_account, token_problem
 from .shell_integration import claude_function_problem
 from .storage import _atomic_write, ensure_accounts_dir, get_current_account, load_index, save_index
-from .token import TokenStatus, is_token_expiring_soon, refresh_stored_credential
+from .token import (
+    RefreshError, TokenStatus, classify_refresh_error, is_token_expiring_soon, refresh_access_token,
+    refresh_stored_credential,
+)
 
 SETTINGS_FILE = ACCOUNTS_DIR / "auto-switch.json"        # prompt-submit.sh 도 이 파일의 enabled를 본다
 NOTICE_FILE = ACCOUNTS_DIR / ".auto-switch-notice.json"  # prompt-submit.sh 가 한 번 출력하고 지운다
@@ -299,6 +302,8 @@ def _judge(settings, state):
         return CHANGED_MEANWHILE
     accounts = {account["id"]: account for account in index["accounts"]
                 if account is not active and rule_for(account, settings)["use"]}
+    if login and login["id"] in accounts:
+        _renew_unused_login(login)
     others = {}
     for account_id, reading in read_usages(list(accounts.values()), login).items():
         if reading[1] == LOGIN_NEEDED:
@@ -346,6 +351,35 @@ def _is_ready(account, login):
     return is_ready
 
 
+def _is_expired(credential):
+    return bool(credential) and is_token_expiring_soon(credential, hours=0)
+
+
+def _owns_expired(login, credential):
+    """만료된 Keychain 토큰을 바꿔도 다른 계정의 토큰을 잃지 않는지."""
+    is_owned = credential_matches_slot(credential, login)
+    # 만료된 토큰은 주인을 물을 수 없지만, 계정 파일에 같은 토큰이 있으면 덮어써도 잃는 것이 없다.
+    return login_of(credential) == login_of(_stored_credential(login)) if is_owned is None else is_owned
+
+
+def _renew_unused_login(login):
+    """활성이 setup-token인 동안 만료된 /login 토큰을 account list처럼 갱신해 Keychain과 계정 파일에 저장한다.
+
+    갱신한 토큰을 저장하지 못했으면 AutoSwitchError.
+    """
+    from .commands.token_cmd import _is_soft_blocked, save_current_credential
+
+    credential = get_keychain_credential()
+    if not _is_expired(credential) or _is_soft_blocked(login) or not _owns_expired(login, credential):
+        return
+    renewed, error = refresh_access_token()
+    if renewed is None:
+        if classify_refresh_error(error) == RefreshError.PERMANENT:
+            _skip_until_login(login["id"])
+    elif error or not save_current_credential(login):
+        raise AutoSwitchError("지금 로그인의 토큰을 갱신했지만 저장하지 못해 전환하지 않았습니다")
+
+
 def _save_login(login, is_active):
     """덮어써도 잃는 것이 없게 지금 로그인을 파일에 저장하고 그 내용을 돌려준다. 로그인이 없으면 빈 dict.
 
@@ -359,14 +393,11 @@ def _save_login(login, is_active):
         return {}
     credential = get_keychain_credential()
     # 활성이 setup-token이면 이 로그인을 갱신할 claude가 없을 수 있어, 이미 만료된 것을 기다리면 계속 멈춘다.
-    is_abandoned = bool(credential) and not is_active and is_token_expiring_soon(credential, hours=0)
+    is_abandoned = not is_active and _is_expired(credential)
     # claude가 갱신을 요청한 뒤에 바꾸면, 응답으로 온 이전 계정의 새 토큰이 새 로그인을 덮는다.
     if credential and not is_abandoned and is_token_expiring_soon(credential, hours=RENEWAL_MARGIN_HOURS):
         raise AutoSwitchError("지금 로그인한 토큰의 만료가 10분 안이거나 지나 전환하지 않았습니다")
-    is_owned = credential_matches_slot(credential, login)
-    if is_owned is None and is_abandoned:
-        # 만료된 토큰은 주인을 물을 수 없지만, 계정 파일에 같은 토큰이 있으면 덮어써도 잃는 것이 없다.
-        is_owned = login_of(credential) == login_of(_stored_credential(login))
+    is_owned = _owns_expired(login, credential) if is_abandoned else credential_matches_slot(credential, login)
     if is_owned is not True or not save_current_credential(login):
         raise AutoSwitchError("지금 로그인의 최신 토큰을 저장하지 못해 전환하지 않았습니다")
     return credential
