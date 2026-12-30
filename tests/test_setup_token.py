@@ -62,7 +62,9 @@ def run(args):
             return 36
         if key not in store:
             return 44
-        print(store[key])
+        # 진짜 security처럼 ASCII로 찍을 수 없는 글자가 하나라도 있으면 전체를 16진수로 낸다.
+        value = store[key]
+        print(value if all(" " <= letter <= "~" for letter in value) else value.encode().hex())
         return 0
     if os.environ.get("FAKE_KEYCHAIN_DISCARDS_WRITES"):
         return 0
@@ -515,7 +517,7 @@ class RegisterTest(SetupTokenTestCase):
 
     def test_keychain_item_that_is_not_a_token_can_be_replaced(self):
         account_id = self.pick("")[0]["id"]
-        self.write_keychain(dict(self.keychain(), **{SERVICE + "|" + account_id: "잘린 값"}))
+        self.write_keychain(dict(self.keychain(), **{SERVICE + "|" + account_id: "cut off token value"}))
         self.assertIn("형식", self.manager("list").stdout)
         self.pick("", token=NEW_TOKEN)
         self.assertEqual({SERVICE + "|" + account_id: NEW_TOKEN}, self.setup_token_items())
@@ -1088,14 +1090,21 @@ class UsageTest(SetupTokenTestCase):
         self.assertEqual([], list((self.home / "tmp").iterdir()))
 
     def test_question_is_repeated_only_after_the_interval_of_the_screen(self):
+        def list_on_terminal():
+            pid, terminal = self.terminal("list")
+            self.screen(terminal)
+            os.waitpid(pid, 0)
+            os.close(terminal)
+
         self.activate()
         self.manager("list")
         record = self.usage_store()[self.ID]
         by_hand = {9: 0, 11: 1, -60: 1}
         by_itself = {11: 0, 29: 0, 31: 1}
         for name, show, minutes_to_questions in (
-            ("list", lambda: self.manager("list"), by_hand),
-            ("switch", lambda: self.manager("switch"), by_hand),
+            ("list on a terminal", list_on_terminal, by_hand),
+            ("list", lambda: self.manager("list"), by_itself),
+            ("switch", lambda: self.manager("switch"), by_itself),
             ("check", lambda: self.manager("check"), by_hand),
             ("current", lambda: self.manager("current"), {31: 0}),
             ("menubar", self.snapshot_account, by_itself),
@@ -1111,7 +1120,7 @@ class UsageTest(SetupTokenTestCase):
     def test_failure_delays_the_next_question_only_briefly(self):
         self.activate()
         for show, minutes_to_questions in (
-                (lambda: self.manager("list"), {1: 0, 3: 1}), (self.snapshot_account, {5: 0, 7: 1})):
+                (lambda: self.manager("check"), {1: 0, 3: 1}), (self.snapshot_account, {5: 0, 7: 1})):
             for minutes, questions in minutes_to_questions.items():
                 failed_at = int(time.time()) - minutes * 60
                 for record in ({"outcome": "not-started", "checkedAt": failed_at},
@@ -1122,13 +1131,13 @@ class UsageTest(SetupTokenTestCase):
                         show()
                         self.assertEqual(questions, self.questions() - before)
         self.write_usage({self.ID: self.old_record(5, failure="not-started", failedAt=int(time.time()) - 240)})
-        self.manager("list")
+        self.manager("check")
         self.assertEqual(4, self.questions())
 
         self.answer(FAILED)
         self.write_usage({self.ID: {"outcome": "not-started", "checkedAt": int(time.time()) - 180}})
         for _ in range(2):
-            self.assertNotIn("찾지 못했거나", self.manager("list").stdout)
+            self.assertNotIn("찾지 못했거나", self.manager("check").stdout)
         self.assertEqual(5, self.questions())
 
     def test_failure_keeps_the_last_usage_and_says_when_it_was_checked(self):

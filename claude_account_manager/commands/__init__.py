@@ -8,6 +8,7 @@ import sys
 
 from .list_cmd import cmd_list
 from .add_cmd import cmd_add, cmd_auto_add
+from .auto_cmd import cmd_auto
 from .switch_cmd import cmd_switch
 from .remove_cmd import cmd_remove
 from .token_cmd import cmd_check, cmd_refresh_all, cmd_refresh_expiring
@@ -40,6 +41,11 @@ def main():
     elif args[0] == "add":
         name = _utf8(" ".join(args[1:])) if len(args) > 1 else None
         cmd_add(name)
+    elif args[0] == "auto":
+        raise SystemExit(0 if cmd_auto(args[1:]) else 1)
+    elif args[0] == "auto-run":
+        from ..auto_switch import run_detached
+        run_detached()
     elif args[0] == "claude-env":
         raise SystemExit(0 if cmd_claude_env() else 1)
     elif args[0] == "import":
@@ -131,6 +137,7 @@ __all__ = [
     "cmd_list",
     "cmd_add",
     "cmd_auto_add",
+    "cmd_auto",
     "cmd_switch",
     "cmd_remove",
     "cmd_import",

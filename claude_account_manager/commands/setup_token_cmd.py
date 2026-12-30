@@ -252,11 +252,15 @@ def print_claude_function_problem():
 
 def refresh_usage_on_screen(accounts):
     """list와 switch의 사용량 확인. 기다려야 하면 터미널에 먼저 알린다."""
+    is_terminal = sys.stdout.isatty()
+
     def announce():
-        if sys.stdout.isatty():
+        if is_terminal:
             print(c(Colors.DIM, f"  사용량 확인 중 (최대 {setup_token_usage.ANSWER_TIMEOUT}초)"), flush=True)
 
-    setup_token_usage.refresh(accounts, setup_token_usage.BY_HAND, before_asking=announce)
+    # 터미널이 아니면 예약 작업이나 훅이 저절로 부른 것일 수 있다.
+    interval = setup_token_usage.BY_HAND if is_terminal else setup_token_usage.BY_ITSELF
+    setup_token_usage.refresh(accounts, interval, before_asking=announce)
 
 
 def deactivate_setup_token():

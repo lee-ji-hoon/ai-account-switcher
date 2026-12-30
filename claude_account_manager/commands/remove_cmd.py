@@ -9,6 +9,7 @@ from ..config import ACCOUNTS_DIR
 from ..ui import c, Colors
 from ..storage import load_index, save_index, get_current_account
 from ..account import is_same_account, is_setup_token_account, _is_real_org
+from ..auto_switch import forget as forget_auto_switch_settings
 from ..codex_provider import (
     is_codex_available, load_codex_index, get_current_codex_account_id, remove_codex_account,
 )
@@ -233,6 +234,7 @@ def cmd_remove(account_id=None):
         index["activeAccountId"] = next(
             (acc["id"] for acc in index["accounts"] if not is_setup_token_account(acc)), None)
     save_index(index)
+    forget_auto_switch_settings(account_id)
 
     print(f"계정 삭제 완료: {account_id} ({account['name']})")
     return True

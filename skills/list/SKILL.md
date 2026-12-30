@@ -20,6 +20,6 @@ python3 "${CLAUDE_PLUGIN_ROOT}/account_manager.py" list
 ## Features
 
 - Display all registered accounts (with Team/Organization distinction)
-- Current session / weekly usage progress bar (setup-token accounts are checked at most every 10 minutes, with the time of the last check)
+- Current session / weekly usage progress bar (setup-token accounts are checked at most every 30 minutes here, every 10 in a terminal, with the time of the last check)
 - Time remaining until reset
 - Time remaining until token expiration

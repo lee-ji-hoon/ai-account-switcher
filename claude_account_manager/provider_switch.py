@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import copy
 from dataclasses import asdict, dataclass
 import json
 from pathlib import Path
@@ -19,7 +18,11 @@ from .keychain import (
     KEYCHAIN_ACCOUNT,
     KEYCHAIN_SERVICE,
     get_keychain_credential,
+    login_of,
+    read_keychain_item,
     set_keychain_credential,
+    set_keychain_login,
+    with_login,
 )
 from .owner import credential_matches_slot
 from .shell_integration import claude_function_problem
@@ -27,10 +30,12 @@ from .storage import (
     get_current_account,
     load_claude_json,
     load_index,
-    save_claude_json,
-    save_index,
+    set_active_account_id,
+    set_oauth_account,
 )
 from .token import is_credential_valid
+
+LOGIN_CHANGED = "claude가 로그인 토큰을 갱신하는 중이라 전환하지 않았습니다"
 
 
 @dataclass(frozen=True)
@@ -103,52 +108,39 @@ def _delete_keychain_credential() -> bool:
 
 
 def _restore_claude_state(
-    claude_data: Dict[str, Any],
-    credential: Optional[Dict[str, Any]],
-    index: Dict[str, Any],
-    expected_claude: Dict[str, Any],
-    expected_credential: Dict[str, Any],
-    expected_index: Dict[str, Any],
+    profile: Optional[Dict[str, Any]],
+    item: Optional[Dict[str, Any]],
+    active_id: Optional[str],
+    written_profile: Dict[str, Any],
+    written_credential: Dict[str, Any],
+    written_active_id: str,
 ) -> bool:
-    """Rollback only values written by this transaction (compare-and-swap)."""
-    restored = True
-    current_claude = load_claude_json()
-    if current_claude == expected_claude:
-        try:
-            save_claude_json(claude_data)
-        except OSError:
-            restored = False
-    elif current_claude != claude_data:
-        restored = False
-
-    current_credential = get_keychain_credential()
-    if current_credential == expected_credential:
-        if credential is None:
-            restored = _delete_keychain_credential() and restored
-        else:
-            restored = set_keychain_credential(credential) and restored
-    elif current_credential != credential:
-        # A concurrent refresh/login owns this newer state. Never overwrite it.
-        restored = False
-
-    current_index = load_index()
-    if current_index == expected_index:
-        try:
-            save_index(index)
-        except OSError:
-            restored = False
-    elif current_index != index:
-        restored = False
+    """이 전환이 쓴 로그인 값만 되돌린다. 다른 프로세스가 그 뒤에 쓴 값과 다른 키는 덮지 않는다."""
     try:
-        profile_matches = load_claude_json() == claude_data
-        credential_matches = get_keychain_credential() == credential
-        index_matches = load_index() == index
-        return restored and profile_matches and credential_matches and index_matches
+        current = read_keychain_item()
+        if current is not None and login_of(current) == login_of(written_credential):
+            if item is None:
+                _delete_keychain_credential()
+            else:
+                set_keychain_credential(with_login(current, login_of(item)))
+    except OSError:
+        pass
+    try:
+        if load_claude_json().get("oauthAccount") == written_profile:
+            set_oauth_account(profile)
+        if load_index().get("activeAccountId") == written_active_id:
+            set_active_account_id(active_id)
+        return (
+            login_of(read_keychain_item()) == login_of(item)
+            and load_claude_json().get("oauthAccount") == profile
+            and load_index().get("activeAccountId") == active_id
+        )
     except (OSError, ValueError):
         return False
 
 
-def _switch_claude(account_id: str) -> SwitchResult:
+def _switch_claude(account_id: str, expected_login: Optional[Dict[str, Any]] = None) -> SwitchResult:
+    """expected_login을 주면 Keychain의 로그인이 그것과 다를 때 아무것도 바꾸지 않고 LOGIN_CHANGED로 끝낸다."""
     index = load_index()
     account = next(
         (item for item in index.get("accounts", []) if item.get("id") == account_id),
@@ -182,37 +174,32 @@ def _switch_claude(account_id: str) -> SwitchResult:
     if owner_match is None:
         return _result(False, "claude", account_id, None, False, "저장된 credential 소유자를 확인할 수 없어 전환하지 않았습니다")
 
-    previous_claude = copy.deepcopy(load_claude_json())
-    previous_credential = copy.deepcopy(get_keychain_credential())
-    previous_index = copy.deepcopy(index)
+    previous_profile = load_claude_json().get("oauthAccount")
+    previous_active_id = index.get("activeAccountId")
     try:
-        next_claude = copy.deepcopy(previous_claude)
-        next_claude["oauthAccount"] = profile
-        next_index = copy.deepcopy(index)
-        next_index["activeAccountId"] = account_id
-        save_claude_json(next_claude)
-        if not set_keychain_credential(credential):
+        previous_item = read_keychain_item()
+    except OSError as error:
+        return _result(False, "claude", account_id, None, False, str(error))
+    if expected_login is not None and login_of(previous_item) != login_of(expected_login):
+        return _result(False, "claude", account_id, None, False, LOGIN_CHANGED)
+    try:
+        if not set_keychain_login(credential, previous_item):
             raise RuntimeError("Keychain 저장 실패")
+        set_oauth_account(profile)
         current_credential = get_keychain_credential()
-        credential_readback_ok = current_credential == credential
+        credential_readback_ok = login_of(current_credential) == login_of(credential)
         if not credential_readback_ok and current_credential:
             credential_readback_ok = credential_matches_slot(current_credential, account) is True
         if get_current_account() != profile or not credential_readback_ok:
             raise RuntimeError("전환 후 인증 저장소 readback이 일치하지 않습니다")
-        save_index(next_index)
+        set_active_account_id(account_id)
         # Index is metadata, but it is part of the public account ID readback.
         if load_index().get("activeAccountId") != account_id:
             raise RuntimeError("전환 후 계정 인덱스 readback이 일치하지 않습니다")
         setup_token.deactivate()
     except (OSError, RuntimeError) as error:
         restored = _restore_claude_state(
-            previous_claude,
-            previous_credential,
-            previous_index,
-            next_claude,
-            credential,
-            next_index,
-        )
+            previous_profile, previous_item, previous_active_id, profile, credential, account_id)
         suffix = "" if restored else " (이전 인증 상태 자동 복구 실패)"
         return _result(False, "claude", account_id, None, False, "%s%s" % (error, suffix))
 
@@ -291,11 +278,13 @@ def _switch_agy(account_id: str) -> SwitchResult:
     )
 
 
-def switch_provider(provider: str, account_id: str) -> SwitchResult:
+def switch_provider(
+    provider: str, account_id: str, expected_login: Optional[Dict[str, Any]] = None
+) -> SwitchResult:
     normalized = provider.strip().lower()
     try:
         if normalized == "claude":
-            return _switch_claude(account_id)
+            return _switch_claude(account_id, expected_login)
         if normalized == "codex":
             return _switch_codex(account_id)
         if normalized == "grok":
