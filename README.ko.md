@@ -94,6 +94,7 @@ claude plugin install account@lee-ji-hoon
 ## 주요 기능
 
 - **계정 전환** — 로그아웃 없이 저장된 계정으로 즉시 전환
+- **setup-token 계정** — `claude setup-token`으로 만든 1년짜리 토큰도 등록해 `/login` 계정과 번갈아 사용
 - **자동 토큰 갱신** — 세션 시작 시 모든 계정, 메시지 입력 시 만료 임박 토큰 갱신. 세션이나 훅이 도중에 끊겨도 새 토큰을 저장
 - **사용량 모니터링** — 현재 세션(5h) / 주간(7d) 사용량과 Fable 같은 모델별 주간 한도 프로그레스 바 (AGY 사용량은 Claude 계정과 병렬 조회)
 - **Plan 자동 감지** — Free / Pro / Team / Max5 / Max20
@@ -104,7 +105,7 @@ claude plugin install account@lee-ji-hoon
 | 명령어 | 설명 |
 |--------|------|
 | `/account:list` | 계정 목록 + 실시간 사용량 |
-| `/account:add [이름]` | 현재 계정 저장 |
+| `/account:add [이름]` | 현재 계정 저장 (setup-token은 터미널의 `account add`에서 등록) |
 | `/account:switch [id]` | 계정 전환 |
 | `/account:remove [id]` | 계정 삭제 |
 | `/account:check` | 토큰 상태 확인 |
@@ -159,6 +160,7 @@ flowchart LR
 |------|------|
 | 계정 목록 | `~/.claude/accounts/index.json` |
 | OAuth 토큰 | macOS Keychain + `~/.claude/accounts/credential_*.json` |
+| setup-token | macOS Keychain `Switchboard-claude-setup-token` |
 | 프로필 | `~/.claude/accounts/profile_*.json` |
 | 갱신 로그 | `~/.claude/accounts/logs/token-refresh.log` |
 
@@ -173,6 +175,23 @@ account switch       # 대화형 전환
 account-list         # 단축 alias
 account-switch       # 단축 alias
 ```
+
+### setup-token 계정
+
+`claude setup-token`으로 만든 토큰은 터미널에서 등록합니다. 토큰은 화면에 보이지 않게 입력받으며, 대화창이나 명령 인자로는 받지 않습니다.
+
+```bash
+account add          # Claude → setup-token 으로 등록
+account switch       # 등록한 계정 선택
+claude               # 새 터미널에서 실행하면 그 토큰을 사용
+```
+
+- 처음 등록한 뒤에는 새 터미널을 열어야 `claude`에 적용됩니다. `account launch`로도 실행할 수 있습니다.
+- `/login` 자격 증명은 바뀌지 않습니다. `account switch`에서 `/login` 계정을 고르면 원래대로 돌아갑니다.
+- 사용량은 `claude`에 짧은 질문을 보내 읽으므로 그 계정의 사용량을 조금 씁니다. 터미널은 10분, 메뉴바와 대시보드는 30분이 지났을 때만 다시 묻습니다.
+- `command claude`, 절대경로, IDE로 실행하거나 `CLAUDE_CONFIG_DIR`를 쓰는 세션에는 적용되지 않습니다.
+- Remote Control은 이 토큰으로 쓸 수 없습니다. 토큰은 자동으로 갱신되지 않으니 만료되면 새로 등록하세요.
+- 토큰은 `export`와 `push`에 포함되지 않습니다.
 
 ## 다중 PC 동기화 (선택)
 

@@ -2,6 +2,22 @@
 
 All notable changes to this project will be documented in this file.
 
+## [3.4.0] - 2026-12-30
+
+### Added
+- **setup-token 계정 등록과 전환** — 터미널의 `account add`에서 Claude를 고르면 `/login` 계정 저장과 setup-token 등록 중에서 고른다. 토큰을 만든 계정을 고르고 만료일만 적으면 이름, 이메일, 플랜은 그 계정의 정보로 채운다. 토큰은 숨김 입력으로 받아 별도 Keychain 항목에 저장하고, 저장하기 전에 `claude`에 짧은 질문을 보내 확인한다.
+- **전환한 토큰은 새로 실행하는 `claude`에만 적용** — 새 터미널의 `claude`와 `account launch`가 그 프로세스에만 토큰을 넣는다. `/login` 자격 증명은 바꾸지 않으며, `/login` 계정을 고르면 원래대로 돌아간다.
+- **setup-token 계정의 사용량과 만료일 표시** — `list`, `switch`, `check`, 메뉴바 앱이 5시간·주간 사용량을 확인한 시각과 함께 보여 준다. 이 토큰은 사용량 API를 쓸 수 없어 `claude`에 짧은 질문을 보내 읽으므로 사용량을 조금 쓴다. 터미널은 10분, 메뉴바와 대시보드는 30분이 지났을 때만 다시 묻는다.
+
+### Changed
+- **2.5.1에서 되돌린 setup-token 지원을 다시 추가** — 당시에는 이 토큰으로 대화형 세션을 시작할 수 없었다. Claude Code 2.1.358에서 대화형 실행과 응답을 확인했다. Remote Control은 이 토큰으로 쓸 수 없다.
+
+### Fixed
+- **사용량을 읽지 못한 계정이 메뉴바에 0%로 보이던 문제** — 값이 없으면 «확인 불가»로 보여 준다.
+
+### Documentation
+- `README.md`와 `README.ko.md`에 setup-token 계정의 등록, 전환, 사용량 표시 방식과 적용되지 않는 경우를 추가했다.
+
 ## [3.3.1] - 2026-12-28
 
 ### Fixed
