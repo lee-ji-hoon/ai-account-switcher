@@ -16,7 +16,7 @@ from . import setup_token_usage
 from .account import is_same_account, is_setup_token_account
 from .api import _fetch_usage_from_api
 from .config import ACCOUNTS_DIR
-from .keychain import get_keychain_credential
+from .keychain import get_keychain_credential, login_of
 from .logger import log
 from .owner import credential_matches_slot
 from .provider_switch import LOGIN_CHANGED, switch_provider
@@ -192,9 +192,8 @@ def _login_usage(account, login):
         return usage or {}, TOKEN_PROBLEMS.get(status)
     if _is_soft_blocked(account):
         return {}, TOKEN_PROBLEMS[TokenStatus.EXPIRED]
-    try:
-        credential = json.loads((ACCOUNTS_DIR / (account.get("credentialFile") or "")).read_text())
-    except (OSError, ValueError):
+    credential = _stored_credential(account)
+    if credential is None:
         return {}, TOKEN_PROBLEMS[TokenStatus.NO_TOKEN]
     usage, status = _fetch_usage_from_api(credential, include_token_status=True, _allow_refresh=False)
     if status == TokenStatus.EXPIRED:
@@ -203,6 +202,14 @@ def _login_usage(account, login):
             return {}, problem
         usage, status = _fetch_usage_from_api(credential, include_token_status=True, _allow_refresh=False)
     return usage or {}, TOKEN_PROBLEMS.get(status)
+
+
+def _stored_credential(account):
+    """계정 파일에 저장된 토큰. 읽을 수 없으면 None."""
+    try:
+        return json.loads((ACCOUNTS_DIR / (account.get("credentialFile") or "")).read_text())
+    except (OSError, ValueError):
+        return None
 
 
 def _renew(account, **options):
@@ -302,7 +309,7 @@ def _judge(settings, state):
         if not _is_unchanged(settings, active, login):
             return CHANGED_MEANWHILE
         target = accounts[decision.target]
-        saved_login = None if is_setup_token_account(target) else _save_login(login)
+        saved_login = None if is_setup_token_account(target) else _save_login(login, is_active=active is login)
         if _is_ready(target, login):
             break
         others.pop(decision.target)
@@ -339,10 +346,10 @@ def _is_ready(account, login):
     return is_ready
 
 
-def _save_login(login):
+def _save_login(login, is_active):
     """덮어써도 잃는 것이 없게 지금 로그인을 파일에 저장하고 그 내용을 돌려준다. 로그인이 없으면 빈 dict.
 
-    덮어쓰면 안 되면 AutoSwitchError.
+    is_active는 이 로그인이 활성 계정인지다. 덮어쓰면 안 되면 AutoSwitchError.
     """
     from .commands.token_cmd import save_current_credential
 
@@ -351,10 +358,16 @@ def _save_login(login):
             raise AutoSwitchError("지금 로그인한 계정이 목록에 없어 전환하지 않았습니다")
         return {}
     credential = get_keychain_credential()
+    # 활성이 setup-token이면 이 로그인을 갱신할 claude가 없을 수 있어, 이미 만료된 것을 기다리면 계속 멈춘다.
+    is_abandoned = bool(credential) and not is_active and is_token_expiring_soon(credential, hours=0)
     # claude가 갱신을 요청한 뒤에 바꾸면, 응답으로 온 이전 계정의 새 토큰이 새 로그인을 덮는다.
-    if credential and is_token_expiring_soon(credential, hours=RENEWAL_MARGIN_HOURS):
+    if credential and not is_abandoned and is_token_expiring_soon(credential, hours=RENEWAL_MARGIN_HOURS):
         raise AutoSwitchError("지금 로그인한 토큰의 만료가 10분 안이거나 지나 전환하지 않았습니다")
-    if credential_matches_slot(credential, login) is not True or not save_current_credential(login):
+    is_owned = credential_matches_slot(credential, login)
+    if is_owned is None and is_abandoned:
+        # 만료된 토큰은 주인을 물을 수 없지만, 계정 파일에 같은 토큰이 있으면 덮어써도 잃는 것이 없다.
+        is_owned = login_of(credential) == login_of(_stored_credential(login))
+    if is_owned is not True or not save_current_credential(login):
         raise AutoSwitchError("지금 로그인의 최신 토큰을 저장하지 못해 전환하지 않았습니다")
     return credential
 
