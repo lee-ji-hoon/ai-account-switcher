@@ -12,7 +12,7 @@ from ..storage import load_index, save_index, load_claude_json, save_claude_json
 from ..keychain import get_keychain_credential, set_keychain_credential
 from ..token import RefreshError, TokenStatus, classify_refresh_error, is_credential_valid, refresh_stored_credential
 from ..logger import log
-from ..account import estimate_plan, is_same_account, _is_real_org, sync_organization_names
+from ..account import estimate_plan, is_same_account, is_setup_token_account, _is_real_org, sync_organization_names
 from ..api import _fetch_usage_from_api, fetch_organization
 from ..codex_provider import (
     is_codex_available, load_codex_index, get_current_codex_account_id,
@@ -22,6 +22,9 @@ from ..codex_provider import (
 from ..agy_provider import (
     is_agy_available, load_agy_index, get_current_agy_email,
     switch_agy_account, sync_active_agy_snapshot, fetch_agy_status,
+)
+from .setup_token_cmd import (
+    activate_setup_token, active_setup_token_or_warn, deactivate_setup_token, print_setup_token_row,
 )
 
 
@@ -53,6 +56,7 @@ def cmd_switch(account_id=None):
         print(c(Colors.BOLD, "  계정 선택"))
         print(c(Colors.DIM, "  " + "─" * 55))
 
+        active_setup_token = active_setup_token_or_warn(index)
         current = get_current_account()
         current_plan = estimate_plan(current)
 
@@ -114,8 +118,11 @@ def cmd_switch(account_id=None):
 
         # 계정 목록 출력
         for i, acc in enumerate(index["accounts"], 1):
+            if is_setup_token_account(acc):
+                print_setup_token_row(i, acc, active_setup_token)
+                continue
             is_current = _is_current(acc)
-            marker = c(Colors.GREEN, "●") if is_current else " "
+            marker = c(Colors.GREEN, "●") if is_current and not active_setup_token else " "
 
             # Plan 정보
             if "plan" in acc:
@@ -392,6 +399,9 @@ def cmd_switch(account_id=None):
             print(f"   - {acc['id']}: {acc['name']}")
         return False
 
+    if is_setup_token_account(account):
+        return activate_setup_token(account)
+
     # Load profile
     profile_path = ACCOUNTS_DIR / account["profileFile"]
     if not profile_path.exists():
@@ -399,6 +409,9 @@ def cmd_switch(account_id=None):
         return False
 
     new_oauth = json.loads(profile_path.read_text())
+
+    if not deactivate_setup_token():
+        return False
 
     # Check if already active
     current = get_current_account()

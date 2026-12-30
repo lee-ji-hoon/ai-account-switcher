@@ -4,9 +4,10 @@ cmd_export_for_import: Export account info for importing to another machine
 import json
 import sys
 
-from ..storage import get_current_account
+from ..storage import get_current_account, load_index
 from ..keychain import get_keychain_credential
 from ..ui import c, Colors
+from .setup_token_cmd import print_setup_token_exclusion
 
 
 def cmd_export_for_import():
@@ -19,6 +20,7 @@ def cmd_export_for_import():
     """
     print()
     print(c(Colors.BOLD, "다른 컴에서 사용할 수 있는 계정 정보 추출 중..."))
+    print_setup_token_exclusion(load_index()["accounts"])
     print()
 
     # 1. 현재 로그인된 계정 정보 (profile)

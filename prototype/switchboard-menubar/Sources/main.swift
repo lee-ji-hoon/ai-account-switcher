@@ -822,7 +822,7 @@ struct ProviderDetail: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Text("\(provider.highestUsage)%")
+                Text(provider.usage.isEmpty ? "확인 불가" : "\(provider.highestUsage)%")
                     .font(.title2.monospacedDigit().bold())
             }
 

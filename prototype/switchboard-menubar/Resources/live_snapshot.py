@@ -101,19 +101,56 @@ def _private_account_file(root, filename):
     return resolved
 
 
+def _setup_token_account(stored) -> dict:
+    """A setup-token account has no owner or usage lookup; only its local state is known."""
+    from claude_account_manager.setup_token import is_past_expiry, token_problem
+
+    if token_problem(stored["id"]):
+        health = "unavailable"
+    else:
+        health = "expiring" if is_past_expiry(stored) else "ready"
+    return {
+        "id": f"claude-{stored['id']}",
+        "name": stored.get("name") or stored["id"],
+        "email": stored.get("emailLabel", ""),
+        "plan": f"{stored.get('plan', '?')} · setup-token",
+        "health": health,
+        "switchable": health == "ready",
+        "usage": [],
+        "benefits": [{
+            "label": "토큰 만료",
+            "amount": stored["tokenExpiresOn"],
+            "detail": "추정" if stored["tokenExpiryEstimated"] else "입력값",
+            "isExpiringSoon": False,
+        }],
+        "origin": "live",
+    }
+
+
 def claude_provider() -> dict:
-    from claude_account_manager.account import is_same_account
+    from claude_account_manager.account import is_same_account, is_setup_token_account
     from claude_account_manager.api import _fetch_usage_from_api
     from claude_account_manager.config import ACCOUNTS_DIR
     from claude_account_manager.keychain import get_keychain_credential
     from claude_account_manager.owner import credential_matches_slot
+    from claude_account_manager.setup_token import SetupTokenError, active_account
     from claude_account_manager.storage import get_current_account, load_index
 
     index = load_index()
     current = get_current_account()
     accounts = []
     active_id = ""
+    try:
+        active_setup_token = active_account(index)
+        login_is_active = active_setup_token is None
+    except SetupTokenError:
+        active_setup_token, login_is_active = None, False
+    if active_setup_token:
+        active_id = f"claude-{active_setup_token['id']}"
     for stored in index.get("accounts", []):
+        if is_setup_token_account(stored):
+            accounts.append(_setup_token_account(stored))
+            continue
         is_current = is_same_account(stored, current)
         credential = get_keychain_credential() if is_current else None
         credential_path = None
@@ -157,7 +194,7 @@ def claude_provider() -> dict:
             "benefits": [],
             "origin": "live",
         })
-        if is_current and owner_matches is True:
+        if is_current and owner_matches is True and login_is_active:
             active_id = f"claude-{stored['id']}"
     return _provider("claude", active_id, accounts, "Keychain + Anthropic usage · credential 소유권 검증")
 

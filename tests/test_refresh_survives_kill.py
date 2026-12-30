@@ -218,6 +218,7 @@ class SwitchRefreshTest(unittest.TestCase):
                 set_keychain_credential=mock.DEFAULT,
                 refresh_stored_credential=mock.Mock(return_value=(rotated, None)),
                 _fetch_usage_from_api=mock.Mock(return_value=None),
+                deactivate_setup_token=mock.Mock(return_value=True),
                 log=mock.DEFAULT,
             ) as patched, contextlib.redirect_stdout(io.StringIO()):
                 switch_cmd.cmd_switch("target")

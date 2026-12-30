@@ -159,6 +159,37 @@ else:
 "
 ```
 
+If an active setup-token account is reported below, new `claude` sessions use that token, so a FAIL or WARN above only affects the saved /login account.
+
+```bash
+echo "=== 4b. Setup-token Accounts ==="
+python3 -c "
+import json, os, subprocess
+
+root = os.path.expanduser('~/.claude/accounts')
+accounts = [a for a in json.load(open(root + '/index.json')).get('accounts', []) if a.get('authType') == 'setup-token']
+active = None
+if os.path.exists(root + '/active-setup-token.json'):
+    try:
+        active = json.load(open(root + '/active-setup-token.json'))['accountId']
+    except (ValueError, KeyError, TypeError):
+        print('FAIL: active-setup-token.json is broken -> choose an account again with /account:switch')
+if active and active not in [a['id'] for a in accounts]:
+    print('FAIL: active setup-token account is not registered -> choose an account again with /account:switch')
+for a in accounts:
+    # Without -w, security prints attributes only, never the token.
+    found = subprocess.run(['security', 'find-generic-password', '-s', 'Switchboard-claude-setup-token', '-a', a['id']],
+                           capture_output=True).returncode == 0
+    mark = ' (active)' if a['id'] == active else ''
+    if found:
+        print(f'OK: {a[\"id\"]}{mark} token stored, expires {a[\"tokenExpiresOn\"]}')
+    else:
+        print(f'FAIL: {a[\"id\"]}{mark} token missing -> run in a terminal: account add-setup-token')
+if not accounts:
+    print('OK: No setup-token accounts')
+"
+```
+
 ### 5. Check Duplicate Accounts
 
 ```bash
@@ -166,7 +197,7 @@ echo "=== 5. Duplicate Accounts ==="
 python3 -c "
 import json
 index = json.load(open('$HOME/.claude/accounts/index.json'))
-accounts = index.get('accounts', [])
+accounts = [a for a in index.get('accounts', []) if a.get('authType') != 'setup-token']
 seen = {}
 duplicates = []
 for acc in accounts:

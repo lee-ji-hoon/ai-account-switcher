@@ -11,7 +11,8 @@ from ..storage import load_index, save_index, get_current_account
 from ..keychain import get_keychain_credential
 from ..token import TokenStatus
 from ..api import _fetch_usage_from_api, fetch_organization
-from ..account import estimate_plan, is_same_account, _is_real_org, sync_organization_names
+from ..account import estimate_plan, is_same_account, is_setup_token_account, _is_real_org, sync_organization_names
+from .setup_token_cmd import active_setup_token_or_warn, print_setup_token_row
 
 
 def _get_token_expires_at(credential):
@@ -53,6 +54,7 @@ def cmd_list():
     print()
     print(c(Colors.BOLD, "  Claude 계정 목록"))
     print(c(Colors.DIM, "  " + "─" * 55))
+    active_setup_token = active_setup_token_or_warn(index)
 
     if not index["accounts"]:
         print(c(Colors.DIM, "  (등록된 계정 없음)"))
@@ -123,10 +125,16 @@ def cmd_list():
 
         # 결과 출력
         for i, acc in enumerate(index["accounts"], 1):
+            if is_setup_token_account(acc):
+                print_setup_token_row(i, acc, active_setup_token)
+                continue
             is_active = acc["id"] == index.get("activeAccountId")
             is_current = _is_current(acc)
 
-            if is_active and is_current:
+            if is_current and active_setup_token:
+                marker = c(Colors.DIM, "○")
+                status = c(Colors.DIM, "/login 유지")
+            elif is_active and is_current:
                 marker = c(Colors.GREEN, "●")
                 status = c(Colors.GREEN, "활성")
             elif is_current:
@@ -473,7 +481,7 @@ def cmd_list():
 
     print(c(Colors.DIM, "  " + "─" * 55))
 
-    if not current_email:
+    if not current_email and not active_setup_token:
         print()
         print(c(Colors.YELLOW, "  현재 로그인된 계정이 없습니다."))
 

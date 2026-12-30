@@ -15,6 +15,8 @@ from ..api import _fetch_usage_from_api
 from ..account import detect_plan_from_credential, is_same_account
 from ..owner import credential_matches_slot
 from ..logger import log, log_token_info
+from ..setup_token import SetupTokenError, active_account
+from .setup_token_cmd import print_setup_token_status
 
 
 def _is_soft_blocked(acc):
@@ -149,6 +151,17 @@ def cmd_check():
     print()
     print(c(Colors.BOLD, "  OAuth 토큰 상태 확인"))
     print(c(Colors.DIM, "  " + "─" * 50))
+
+    try:
+        active_setup_token = active_account()
+    except SetupTokenError as error:
+        print(c(Colors.RED, f"  {error}"))
+        return
+    if active_setup_token:
+        print_setup_token_status(active_setup_token)
+        print(c(Colors.DIM, "  서버가 이 토큰을 받아들이는지는 claude 를 실행해야 알 수 있습니다."))
+        print()
+        return
 
     current = get_current_account()
     current_email = current.get("emailAddress", "")

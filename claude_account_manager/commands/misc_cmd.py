@@ -9,10 +9,19 @@ from ..config import __version__
 from ..ui import c, Colors
 from ..storage import load_index, save_index, get_current_account
 from ..version import UPDATE_COMMAND, check_for_updates
+from .setup_token_cmd import active_setup_token_or_warn, print_setup_token_status
 
 
 def cmd_current():
     """현재 계정 상세 정보 표시"""
+    active_setup_token = active_setup_token_or_warn(load_index())
+    if active_setup_token:
+        print()
+        print(c(Colors.BOLD, "  현재 계정"))
+        print_setup_token_status(active_setup_token)
+        print()
+        return
+
     current = get_current_account()
     if not current:
         print("현재 로그인된 계정이 없습니다.")
@@ -206,6 +215,7 @@ def cmd_help():
   {c(Colors.CYAN, 'Actions')}:
     list                등록된 계정 목록 + 사용량 (기본값)
     add [name]          현재 로그인된 계정 저장
+    add-setup-token [name] claude setup-token 토큰을 계정으로 등록 (터미널에서만)
     export              현재 계정 정보 추출 (다른 컴으로 옮기기)
     import              다른 컴의 계정 가져오기
     switch [id]         계정 전환 (인자 없으면 대화형 선택)

@@ -8,7 +8,7 @@ import sys
 from ..config import ACCOUNTS_DIR
 from ..ui import c, Colors
 from ..storage import load_index, save_index, get_current_account
-from ..account import is_same_account, _is_real_org
+from ..account import is_same_account, is_setup_token_account, _is_real_org
 from ..codex_provider import (
     is_codex_available, load_codex_index, get_current_codex_account_id, remove_codex_account,
 )
@@ -16,6 +16,8 @@ from ..agy_provider import (
     is_agy_available, load_agy_index, get_current_agy_email, remove_agy_account,
 )
 from ..logger import log
+from ..setup_token import SetupTokenError, forget
+from .setup_token_cmd import active_setup_token_or_warn, print_setup_token_row
 
 
 def _remove_actor():
@@ -45,9 +47,13 @@ def cmd_remove(account_id=None):
         print(c(Colors.DIM, "  " + "─" * 55))
 
         current = get_current_account()
+        active_setup_token = active_setup_token_or_warn(index)
 
         for i, acc in enumerate(index["accounts"], 1):
-            is_current = is_same_account(acc, current) if current else False
+            if is_setup_token_account(acc):
+                print_setup_token_row(i, acc, active_setup_token)
+                continue
+            is_current = is_same_account(acc, current) if current and not active_setup_token else False
             marker = c(Colors.GREEN, "●") if is_current else " "
             plan_badge = c(Colors.DIM, f"[{acc.get('plan', '?')}]")
             print(f"  [{i}] {marker} {acc['name']} {plan_badge}")
@@ -175,7 +181,7 @@ def cmd_remove(account_id=None):
     # 삭제 확인
     print()
     print(c(Colors.YELLOW, f"  정말 삭제하시겠습니까?"))
-    print(f"  계정: {account['name']} ({account['email']})")
+    print(f"  계정: {account['name']} ({account['email'] or 'setup-token'})")
     print(c(Colors.DIM, "  " + "─" * 40))
     print(f"  {c(Colors.DIM, 'y/n (기본: n)')}: ", end="", flush=True)
 
@@ -198,10 +204,18 @@ def cmd_remove(account_id=None):
     log("WARN", f"[{account_id}] 계정 삭제 실행 ({account.get('email','?')} @ {account.get('organizationName','-')}, "
                 f"credential={'있음' if cred_exists else '없음'}, actor={_remove_actor()})")
 
-    # Remove profile file
-    profile_path = ACCOUNTS_DIR / account["profileFile"]
-    if profile_path.exists():
-        profile_path.unlink()
+    if is_setup_token_account(account):
+        try:
+            forget(account_id)
+        except SetupTokenError as error:
+            print(c(Colors.RED, f"  계정을 삭제하지 못했습니다: {error}"))
+            return False
+        print(c(Colors.DIM, "  이 Mac의 토큰만 지웠습니다. 발급된 토큰 자체는 만료일까지 유효할 수 있습니다."))
+    else:
+        # Remove profile file
+        profile_path = ACCOUNTS_DIR / account["profileFile"]
+        if profile_path.exists():
+            profile_path.unlink()
 
     # Remove credential file
     if account.get("credentialFile"):
@@ -212,7 +226,8 @@ def cmd_remove(account_id=None):
     # Remove from index
     index["accounts"].pop(account_index)
     if index["activeAccountId"] == account_id:
-        index["activeAccountId"] = index["accounts"][0]["id"] if index["accounts"] else None
+        index["activeAccountId"] = next(
+            (acc["id"] for acc in index["accounts"] if not is_setup_token_account(acc)), None)
     save_index(index)
 
     print(f"계정 삭제 완료: {account_id} ({account['name']})")

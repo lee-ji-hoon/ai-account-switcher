@@ -19,6 +19,7 @@ from ..storage import load_index, get_current_account
 from ..account import estimate_plan, is_same_account, _is_real_org
 from ..api import get_real_usage
 from ..token import TokenStatus
+from .setup_token_cmd import active_setup_token_or_warn, launch_environment, print_setup_token_status
 
 
 def cmd_launch(extra_args=None):
@@ -32,7 +33,10 @@ def cmd_launch(extra_args=None):
     print(c(Colors.DIM, "  " + "=" * 50))
 
     # 1. 현재 계정 표시
-    if current_email:
+    active_setup_token = active_setup_token_or_warn(index)
+    if active_setup_token:
+        print_setup_token_status(active_setup_token)
+    elif current_email:
         plan = estimate_plan(current)
         org_name = current.get("organizationName", "")
         org_badge = f" @{org_name}" if _is_real_org(org_name) else ""
@@ -64,12 +68,15 @@ def cmd_launch(extra_args=None):
         print(c(Colors.DIM, "  " + "-" * 50))
         print(c(Colors.BOLD, "  등록된 계정:"))
         for i, acc in enumerate(index["accounts"], 1):
-            is_current = is_same_account(acc, current) if current_email else False
+            if active_setup_token:
+                is_current = acc["id"] == active_setup_token["id"]
+            else:
+                is_current = is_same_account(acc, current) if current_email else False
             marker = c(Colors.GREEN, "●") if is_current else " "
             plan = acc.get("plan", "?")
             acc_org = acc.get("organizationName", "")
             org_badge = f" @{acc_org}" if _is_real_org(acc_org) else ""
-            print(f"  [{i}] {marker} {acc['name']}{org_badge} [{plan}] {c(Colors.DIM, acc['email'])}")
+            print(f"  [{i}] {marker} {acc['name']}{org_badge} [{plan}] {c(Colors.DIM, acc['email'] or 'setup-token')}")
 
     # 4. 선택지
     print()
@@ -184,8 +191,9 @@ def _exec_claude(args):
         print(c(Colors.RED, "  claude 명령을 찾을 수 없습니다."))
         return
 
+    environment = launch_environment()
     print()
-    os.execvp(claude_path, [claude_path] + args)
+    os.execvpe(claude_path, [claude_path] + args, environment)
 
 
 def _find_claude():

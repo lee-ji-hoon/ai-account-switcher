@@ -154,6 +154,9 @@ def get_usage_for_account(account):
     Tries: 1) credential file token, 2) Keychain (for active account).
     Returns dict or None.
     """
+    if account.get("authType") == "setup-token":
+        return None
+
     cred_file = account.get("credentialFile")
     if cred_file:
         cred = load_json(ACCOUNTS_DIR / cred_file)

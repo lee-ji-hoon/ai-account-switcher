@@ -18,6 +18,7 @@ from .push_cmd import cmd_push
 from .pull_cmd import cmd_pull
 from .launch_cmd import cmd_launch
 from .logs_cmd import cmd_logs
+from .setup_token_cmd import cmd_add_setup_token, cmd_claude_env
 
 
 def main():
@@ -34,6 +35,10 @@ def main():
     elif args[0] == "add":
         name = " ".join(args[1:]) if len(args) > 1 else None
         cmd_add(name)
+    elif args[0] == "add-setup-token":
+        raise SystemExit(0 if cmd_add_setup_token(args[1:]) else 1)
+    elif args[0] == "claude-env":
+        raise SystemExit(0 if cmd_claude_env() else 1)
     elif args[0] == "import":
         json_data = " ".join(args[1:]) if len(args) > 1 else None
         cmd_import(json_data)
@@ -121,6 +126,7 @@ __all__ = [
     "main",
     "cmd_list",
     "cmd_add",
+    "cmd_add_setup_token",
     "cmd_auto_add",
     "cmd_switch",
     "cmd_remove",

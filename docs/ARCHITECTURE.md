@@ -9,6 +9,7 @@ Claude Code Multi-Account Manager의 구현 원리와 동작 방식을 설명합
 ├── .claude.json                    # 현재 활성 계정 정보
 ├── accounts/                       # 다중 계정 데이터
 │   ├── index.json                  # 계정 목록 (메타데이터)
+│   ├── active-setup-token.json     # 지금 쓰는 setup-token 계정의 ID (쓰지 않으면 없음)
 │   ├── profile_{id}.json           # 계정별 프로필
 │   └── credential_{id}.json        # 계정별 OAuth credential
 └── plugins/
@@ -123,6 +124,23 @@ sequenceDiagram
 │  Claude Code 재시작 후 새 계정으로 동작       │
 └──────────────────────────────────────────────┘
 ```
+
+#### setup-token 계정
+
+`claude setup-token` 으로 만든 1년짜리 토큰은 `/login` 계정과 저장소를 나눠 쓰지 않습니다.
+
+| 항목 | 위치 |
+|------|------|
+| 토큰 | macOS Keychain `Switchboard-claude-setup-token` (계정 ID별) |
+| 이름, 플랜, 만료일 | `index.json` 의 `authType: "setup-token"` 항목 |
+| 활성 여부 | `active-setup-token.json` |
+
+- 등록은 터미널에서 `account add-setup-token` 으로만 합니다. 토큰은 숨김 입력으로 받습니다.
+- 전환은 `active-setup-token.json` 만 쓰거나 지웁니다. `.claude.json` 과 Claude Code의 Keychain 항목은 그대로입니다.
+- 셸 함수 `claude` 와 `account launch` 는 활성 계정이 있으면 `CLAUDE_CODE_OAUTH_TOKEN` 을 그 프로세스에만 넣습니다. 함께 넣는 `SWITCHBOARD_SETUP_TOKEN_MARK` (토큰의 SHA-256)로 사용자가 직접 넣은 값과 구분합니다.
+- 토큰을 읽지 못하면 `/login` 계정으로 넘어가지 않고 멈춥니다.
+- `CLAUDE_CONFIG_DIR` 가 있는 세션과, 셸 함수를 거치지 않는 실행(`command claude`, 절대경로, IDE)에는 적용되지 않습니다. 이미 `claude` 라는 셸 함수가 있으면 덮어쓰지 않고, 활성 계정이 있을 때 셸을 열면 알립니다.
+- 갱신하지 않고, `export` 와 `push` 에서 제외합니다.
 
 ### 3. 토큰 자동 갱신
 
