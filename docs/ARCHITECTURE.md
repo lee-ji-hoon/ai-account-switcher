@@ -144,6 +144,7 @@ sequenceDiagram
 - 셸 함수 `claude` 는 셸을 열 때 등록된 setup-token 계정이 있을 때만 만듭니다. 처음 등록한 뒤에는 새 터미널을 열어야 합니다. 이 함수가 있는 zsh에서는 `claude … &` 뒤의 `$!` 가 함수를 돌리는 하위 셸이라 `kill $!` 로 claude를 끝낼 수 없습니다.
 - 전환할 때와 활성 계정이 있는 `list`, `current` 화면에서 `shell.sh` 에 이 함수가 있는지와 셸 설정 파일이 `shell.sh` 를 읽는지 확인하고, 아니면 `account launch` 로 실행하라고 알립니다. 열려 있는 3.3.1 세션의 훅은 `shell.sh` 를 이 함수가 없는 옛 내용으로 되돌립니다. 셸 설정 파일은 고치지 않습니다.
 - 토큰이나 활성 상태를 읽지 못하면 `/login` 계정으로 넘어가지 않고 멈춥니다.
+- 셸 함수는 PATH에서 처음 나오는 `claude` 를 실행합니다. `/usr/local/bin/claude` 가 데스크톱 앱이고 CLI 폴더가 PATH에 없으면 앱이 토큰을 받으므로, CLI 폴더를 PATH 앞에 두거나 `account launch` 를 씁니다.
 - `CLAUDE_CONFIG_DIR` 가 있는 세션과, 셸 함수를 거치지 않는 실행(`command claude`, 절대경로, IDE)에는 적용되지 않습니다. 이미 `claude` 라는 셸 함수가 있으면 덮어쓰지 않고, 활성 계정이 있을 때 셸을 열면 알립니다. 셸 설정 파일에서 `shell.sh` 를 읽는 줄 뒤에 `claude` 함수를 정의하면 그 함수가 이기므로 알림 없이 `/login` 계정으로 실행됩니다. `account launch` 는 `CLAUDE_CONFIG_DIR` 를 지우고 실행하므로 이런 세션에서도 활성 계정을 씁니다.
 - Claude Code 2.1.358은 자기 Bash에 토큰을 넘기지 않고 `SWITCHBOARD_SETUP_TOKEN_MARK` 만 넘깁니다. 훅과 MCP 서버에 넘기는지는 확인하지 않았습니다. 토큰을 물려받은 프로세스가 셸 함수를 거치지 않고 claude를 부르면 전환한 뒤에도 그 토큰을 쓰므로, 두 변수를 unset 하고 불러야 합니다.
 - 등록하는 동안 토큰 갱신 훅이 겹치면 새 계정이 목록에서 빠지고 Keychain 항목만 남을 수 있습니다. 같은 이름으로 다시 등록하면 그 항목을 덮어쓰고, 그 뒤에는 `account remove` 로 지울 수 있습니다.
