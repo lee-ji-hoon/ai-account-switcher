@@ -9,9 +9,10 @@ from pathlib import Path
 import subprocess
 from typing import Any, Dict, Optional
 
-from .account import is_same_account
+from .account import is_same_account, is_setup_token_account
 from . import agy_provider
 from . import codex_provider
+from . import setup_token
 from .config import ACCOUNTS_DIR
 from .grok_profiles import get_grok_launch_contract
 from .keychain import (
@@ -21,6 +22,7 @@ from .keychain import (
     set_keychain_credential,
 )
 from .owner import credential_matches_slot
+from .shell_integration import claude_function_problem
 from .storage import (
     get_current_account,
     load_claude_json,
@@ -154,6 +156,16 @@ def _switch_claude(account_id: str) -> SwitchResult:
     )
     if not account:
         return _result(False, "claude", account_id, None, False, "저장된 Claude 계정을 찾을 수 없습니다")
+    if is_setup_token_account(account):
+        try:
+            setup_token.activate(account_id)
+        except setup_token.SetupTokenError as error:
+            return _result(False, "claude", account_id, None, False, str(error))
+        return _result(
+            True, "claude", account_id, account_id, True,
+            "setup-token 계정 전환 완료; %s"
+            % (claude_function_problem() or "새 터미널에서 실행하는 claude 부터 적용됩니다"),
+        )
 
     try:
         profile = _load_object(_account_file(account.get("profileFile")))
@@ -191,6 +203,7 @@ def _switch_claude(account_id: str) -> SwitchResult:
         # Index is metadata, but it is part of the public account ID readback.
         if load_index().get("activeAccountId") != account_id:
             raise RuntimeError("전환 후 계정 인덱스 readback이 일치하지 않습니다")
+        setup_token.deactivate()
     except (OSError, RuntimeError) as error:
         restored = _restore_claude_state(
             previous_claude,

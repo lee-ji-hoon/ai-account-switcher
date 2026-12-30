@@ -23,4 +23,5 @@ python3 "${CLAUDE_PLUGIN_ROOT}/account_manager.py" check
 - Verify token validity
 - Automatically attempt refresh if expired
 - Display current/weekly usage
+- For an active setup-token account, ask `claude` one short question at most every 10 minutes and show the result
 - Guide re-login if token is expired

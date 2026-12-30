@@ -7,6 +7,11 @@ from datetime import datetime
 from .storage import load_index, update_profile_organization_name
 
 
+def is_setup_token_account(acc):
+    """claude setup-token 으로 등록한 계정인지. /login 정보(profile, credential 파일)가 없다."""
+    return acc.get("authType") == "setup-token"
+
+
 def estimate_plan(oauth_account):
     """oauthAccount 정보로 Plan 추정"""
     if not oauth_account:
@@ -148,7 +153,7 @@ def is_same_account(acc, current_oauth):
     organizationUuid가 저장된 계정은 email + org로 비교.
     org 없는 계정은 현재 계정도 org가 없을 때만 매칭.
     """
-    if acc.get("email") != current_oauth.get("emailAddress", ""):
+    if is_setup_token_account(acc) or acc.get("email") != current_oauth.get("emailAddress", ""):
         return False
     stored_org = acc.get("organizationUuid")
     current_org = current_oauth.get("organizationUuid", "")

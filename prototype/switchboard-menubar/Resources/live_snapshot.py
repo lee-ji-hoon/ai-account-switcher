@@ -101,19 +101,69 @@ def _private_account_file(root, filename):
     return resolved
 
 
+def _setup_token_account(stored) -> dict:
+    """A setup-token account has no owner lookup; its usage comes from the store shared with the CLI."""
+    from claude_account_manager import setup_token_usage
+    from claude_account_manager.setup_token import is_past_expiry, token_problem
+
+    record = setup_token_usage.stored(stored["id"])
+    if token_problem(stored["id"]) or (record and record["outcome"] == setup_token_usage.REFUSED):
+        health = "unavailable"
+    else:
+        health = "expiring" if is_past_expiry(stored) else "ready"
+    usage = setup_token_usage.usage(record)
+    windows = [_window(label, usage[key], usage[key + "ResetAt"])
+               for label, key in (("5시간", "fiveHour"), ("주간", "sevenDay")) if usage[key] is not None]
+    checked = "사용량 확인 전"
+    if record:
+        checked = "사용량 %s 확인%s" % (setup_token_usage.checked_at(record), "" if windows else " 실패")
+    return {
+        "id": f"claude-{stored['id']}",
+        "name": stored.get("name") or stored["id"],
+        "email": stored.get("emailLabel", ""),
+        "plan": f"{stored.get('plan', '?')} · setup-token",
+        "health": health,
+        "switchable": health == "ready",
+        "usage": windows,
+        # The card draws only the first benefit, so the check time shares its detail.
+        "benefits": [{
+            "label": "토큰 만료",
+            "amount": stored["tokenExpiresOn"],
+            "detail": "%s · %s" % ("추정" if stored["tokenExpiryEstimated"] else "입력값", checked),
+            "isExpiringSoon": False,
+        }],
+        "origin": "live",
+    }
+
+
 def claude_provider() -> dict:
-    from claude_account_manager.account import is_same_account
+    from claude_account_manager.account import is_same_account, is_setup_token_account
     from claude_account_manager.api import _fetch_usage_from_api
     from claude_account_manager.config import ACCOUNTS_DIR
     from claude_account_manager.keychain import get_keychain_credential
     from claude_account_manager.owner import credential_matches_slot
+    from claude_account_manager.setup_token import SetupTokenError, active_account
+    from claude_account_manager.setup_token_usage import BY_ITSELF, refresh
+    from claude_account_manager.shell_integration import claude_function_problem
     from claude_account_manager.storage import get_current_account, load_index
 
     index = load_index()
+    # Every provider in the app waits for this snapshot.
+    refresh(index["accounts"], BY_ITSELF, limit=15)
     current = get_current_account()
     accounts = []
     active_id = ""
+    try:
+        active_setup_token = active_account(index)
+        login_is_active = active_setup_token is None
+    except SetupTokenError:
+        active_setup_token, login_is_active = None, False
+    if active_setup_token:
+        active_id = f"claude-{active_setup_token['id']}"
     for stored in index.get("accounts", []):
+        if is_setup_token_account(stored):
+            accounts.append(_setup_token_account(stored))
+            continue
         is_current = is_same_account(stored, current)
         credential = get_keychain_credential() if is_current else None
         credential_path = None
@@ -157,9 +207,12 @@ def claude_provider() -> dict:
             "benefits": [],
             "origin": "live",
         })
-        if is_current and owner_matches is True:
+        if is_current and owner_matches is True and login_is_active:
             active_id = f"claude-{stored['id']}"
-    return _provider("claude", active_id, accounts, "Keychain + Anthropic usage · credential 소유권 검증")
+    note = "Keychain + Anthropic usage · credential 소유권 검증"
+    if active_setup_token:
+        note = claude_function_problem() or note
+    return _provider("claude", active_id, accounts, note)
 
 
 def _codex_label(window: dict) -> str:

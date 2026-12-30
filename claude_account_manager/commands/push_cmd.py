@@ -13,7 +13,9 @@ from datetime import datetime
 from ..config import ACCOUNTS_DIR
 from ..ui import c, Colors
 from ..storage import load_index
+from ..account import is_setup_token_account
 from ..telegram import load_telegram_config, send_document, pin_message
+from .setup_token_cmd import print_setup_token_exclusion
 
 
 def cmd_push():
@@ -33,8 +35,10 @@ def cmd_push():
 
     # 2. 계정 데이터 번들 생성
     index = load_index()
-    if not index["accounts"]:
-        print(c(Colors.YELLOW, "  등록된 계정이 없습니다."))
+    print_setup_token_exclusion(index["accounts"])
+    accounts = [acc for acc in index["accounts"] if not is_setup_token_account(acc)]
+    if not accounts:
+        print(c(Colors.YELLOW, "  보낼 계정이 없습니다."))
         return False
 
     hostname = platform.node().split('.')[0]
@@ -46,7 +50,7 @@ def cmd_push():
         "accounts": [],
     }
 
-    for acc in index["accounts"]:
+    for acc in accounts:
         entry = {
             "id": acc.get("id"),
             "name": acc.get("name"),

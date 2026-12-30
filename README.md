@@ -95,6 +95,7 @@ After installation, your current account is automatically registered on session 
 ## Features
 
 - **Account Switching** — Switch to saved accounts instantly without logging out
+- **setup-token Accounts** — Register the one-year token from `claude setup-token` and switch between it and your `/login` accounts
 - **Auto Token Refresh** — Refreshes all tokens on session start; refreshes expiring tokens on each message; a rotated token is saved even if the session or hook is interrupted
 - **Usage Monitoring** — Current session (5h) / weekly (7d) usage with progress bars, plus model-scoped weekly limits such as Fable (AGY usage is fetched in parallel with Claude accounts)
 - **Auto Plan Detection** — Free / Pro / Team / Max5 / Max20
@@ -105,7 +106,7 @@ After installation, your current account is automatically registered on session 
 | Command | Description |
 |---------|-------------|
 | `/account:list` | List accounts + real-time usage |
-| `/account:add [name]` | Save current account |
+| `/account:add [name]` | Save current account (register a setup-token with `account add` in a terminal) |
 | `/account:switch [id]` | Switch account |
 | `/account:remove [id]` | Delete account |
 | `/account:check` | Check token status |
@@ -160,6 +161,7 @@ flowchart LR
 |------|----------|
 | Account index | `~/.claude/accounts/index.json` |
 | OAuth tokens | macOS Keychain + `~/.claude/accounts/credential_*.json` |
+| setup-token | macOS Keychain `Switchboard-claude-setup-token` |
 | Profiles | `~/.claude/accounts/profile_*.json` |
 | Refresh logs | `~/.claude/accounts/logs/token-refresh.log` |
 
@@ -174,6 +176,23 @@ account switch       # Interactive switch
 account-list         # Shortcut alias
 account-switch       # Shortcut alias
 ```
+
+### setup-token accounts
+
+Register a token created by `claude setup-token` from a terminal. The token is typed into a hidden prompt; it is never accepted in chat or as a command argument.
+
+```bash
+account add          # Claude → register with setup-token
+account switch       # Choose the registered account
+claude               # In a new terminal, runs with that token
+```
+
+- Open a new terminal after the first registration so that `claude` picks it up, or run `account launch`.
+- Your `/login` credential is left untouched. Choose a `/login` account in `account switch` to go back.
+- Usage is read by sending `claude` one short question, which consumes a little of that account's quota. Terminal screens ask again after 10 minutes, the menu-bar app and dashboard after 30.
+- It does not apply to `command claude`, absolute paths, IDEs, or sessions using `CLAUDE_CONFIG_DIR`.
+- Remote Control does not work with this token. The token is not refreshed automatically; register a new one when it expires.
+- Tokens are excluded from `export` and `push`.
 
 ## Multi-Mac Sync (Optional)
 

@@ -18,6 +18,12 @@ from .push_cmd import cmd_push
 from .pull_cmd import cmd_pull
 from .launch_cmd import cmd_launch
 from .logs_cmd import cmd_logs
+from .setup_token_cmd import cmd_claude_env
+
+
+def _utf8(text):
+    """UTF-8로 쓸 수 없는 문자를 뺀다. 인자의 깨진 바이트가 목록 저장을 막는다."""
+    return text.encode("utf-8", "ignore").decode("utf-8")
 
 
 def main():
@@ -32,8 +38,10 @@ def main():
     if not args or args[0] in ("list", "ls"):
         cmd_list()
     elif args[0] == "add":
-        name = " ".join(args[1:]) if len(args) > 1 else None
+        name = _utf8(" ".join(args[1:])) if len(args) > 1 else None
         cmd_add(name)
+    elif args[0] == "claude-env":
+        raise SystemExit(0 if cmd_claude_env() else 1)
     elif args[0] == "import":
         json_data = " ".join(args[1:]) if len(args) > 1 else None
         cmd_import(json_data)
@@ -73,11 +81,12 @@ def main():
         account_id = args[1] if len(args) > 1 else None
         cmd_remove(account_id)
     elif args[0] == "rename":
-        if len(args) < 3:
+        new_name = _utf8(" ".join(args[2:]))
+        if not new_name.strip():
             print("사용법: /account rename [계정ID] [새이름]")
             print("예: /account rename joel 조엘")
             return
-        cmd_rename(args[1], " ".join(args[2:]))
+        cmd_rename(args[1], new_name)
     elif args[0] == "set-plan":
         if len(args) < 3:
             print("사용법: /account set-plan [계정ID] [Plan]")

@@ -35,4 +35,5 @@ python3 "${CLAUDE_PLUGIN_ROOT}/account_manager.py" add $ARGUMENTS
 
 - Plan is auto-detected from the credential (rateLimitTier, subscriptionType)
 - If the name is omitted, it is auto-generated from displayName or email
+- A token from `claude setup-token` cannot be registered from this conversation. Ask the user to run `account add` in their own terminal and choose setup-token, where the token is typed into a hidden prompt. Never ask for the token in chat or pass it as an argument
 - Even with the same email, different Team/Organization accounts are registered separately
