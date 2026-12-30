@@ -250,13 +250,13 @@ esac
         previous = {"claudeAiOauth": {"refreshToken": "old"}}
         written = {"claudeAiOauth": {"refreshToken": "target"}}
         rotated = {"claudeAiOauth": {"refreshToken": "newer"}}
-        with mock.patch.object(provider_switch, "load_claude_json", return_value={"old": 1}), \
-             mock.patch.object(provider_switch, "load_index", return_value={"old": 1}), \
-             mock.patch.object(provider_switch, "get_keychain_credential", return_value=rotated), \
+        with mock.patch.object(provider_switch, "load_claude_json", return_value={"oauthAccount": {"old": 1}}), \
+             mock.patch.object(provider_switch, "load_index", return_value={"activeAccountId": "old"}), \
+             mock.patch.object(provider_switch, "read_keychain_item", return_value=rotated), \
              mock.patch.object(provider_switch, "set_keychain_credential") as save_keychain:
             restored = provider_switch._restore_claude_state(
-                {"old": 1}, previous, {"old": 1},
-                {"target": 1}, written, {"target": 1},
+                {"old": 1}, previous, "old",
+                {"target": 1}, written, "target",
             )
 
         self.assertFalse(restored)

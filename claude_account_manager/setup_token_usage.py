@@ -24,8 +24,8 @@ from .config import ACCOUNTS_DIR
 from .setup_token import MARK_ENV, TOKEN_ENV, SetupTokenError, read_token
 from .storage import _atomic_write
 
-BY_HAND = 10 * 60    # 사람이 연 화면이 다시 묻는 간격(초)
-BY_ITSELF = 30 * 60  # 메뉴바와 대시보드처럼 저절로 도는 화면이 다시 묻는 간격(초)
+BY_HAND = 10 * 60    # 사람이 터미널에서 연 화면이 다시 묻는 간격(초)
+BY_ITSELF = 30 * 60  # 메뉴바, 대시보드, 예약 작업처럼 저절로 부르는 쪽이 다시 묻는 간격(초)
 AFTER_FAILURE = 5    # 실패한 뒤에는 간격을 이만큼 나눠 일찍 다시 묻는다. 한 화면의 실패가 다른 화면을 오래 막지 않는다
 ANSWER_TIMEOUT = 30
 ANSWER_TAKES = 10    # 차례를 기다리다 남은 시간이 이보다 짧으면 묻지 않는다. 답을 못 받고 사용량만 쓴다

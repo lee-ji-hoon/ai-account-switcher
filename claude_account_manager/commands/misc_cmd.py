@@ -219,6 +219,7 @@ def cmd_help():
     export              현재 계정 정보 추출 (다른 컴으로 옮기기)
     import              다른 컴의 계정 가져오기
     switch [id]         계정 전환 (인자 없으면 대화형 선택)
+    auto [on|off]       한도가 차면 다른 계정으로 자동 전환 (인자 없으면 설정과 상태)
     remove [id]         저장된 계정 삭제
     rename [id] [name]  계정 이름 변경
     set-plan [id] [plan] Plan 수동 설정 (Free/Pro/Team/Max5/Max20)

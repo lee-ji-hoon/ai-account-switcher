@@ -50,6 +50,7 @@ class CodexUsageDisplayTest(unittest.TestCase):
         with ExitStack() as stack:
             stack.enter_context(patch.object(list_cmd, "load_index", return_value={"accounts": []}))
             stack.enter_context(patch.object(list_cmd, "get_current_account", return_value={}))
+            stack.enter_context(patch.object(list_cmd, "print_auto_switch_line"))
             stack.enter_context(patch.object(list_cmd, "c", side_effect=render_color))
             stack.enter_context(patch("claude_account_manager.ui.USE_COLOR", True))
             stack.enter_context(

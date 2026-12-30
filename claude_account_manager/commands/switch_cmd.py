@@ -8,8 +8,8 @@ from datetime import datetime, timedelta, timezone
 
 from ..config import ACCOUNTS_DIR
 from ..ui import c, Colors, make_progress_bar, format_time_remaining, claude_usage_rows
-from ..storage import load_index, save_index, load_claude_json, save_claude_json, get_current_account
-from ..keychain import get_keychain_credential, set_keychain_credential
+from ..storage import load_index, save_index, load_claude_json, set_oauth_account, get_current_account
+from ..keychain import get_keychain_credential, read_keychain_item, set_keychain_login
 from ..token import RefreshError, TokenStatus, classify_refresh_error, is_credential_valid, refresh_stored_credential
 from ..logger import log
 from ..account import estimate_plan, is_same_account, is_setup_token_account, _is_real_org, sync_organization_names
@@ -412,12 +412,19 @@ def cmd_switch(account_id=None):
 
     new_oauth = json.loads(profile_path.read_text())
 
+    is_logged_in = is_same_account(account, get_current_account())
+    if not is_logged_in:
+        try:
+            read_keychain_item()
+        except OSError as error:
+            print(c(Colors.RED, f"  {error}"))
+            return False
+
     if not deactivate_setup_token():
         return False
 
     # Check if already active
-    current = get_current_account()
-    if is_same_account(account, current):
+    if is_logged_in:
         print(f"이미 해당 계정으로 로그인되어 있습니다: {account['name']}")
         return True
 
@@ -428,8 +435,7 @@ def cmd_switch(account_id=None):
 
     # Backup claude.json
     backup_file = backup_dir / f"claude_{timestamp}.json"
-    claude_data = load_claude_json()
-    backup_file.write_text(json.dumps(claude_data, indent=2, ensure_ascii=False))
+    backup_file.write_text(json.dumps(load_claude_json(), indent=2, ensure_ascii=False))
 
     # Backup current credential
     current_credential = get_keychain_credential()
@@ -443,8 +449,11 @@ def cmd_switch(account_id=None):
     _cleanup_old_backups(backup_dir, "credential", keep=5)
 
     # Replace oauthAccount
-    claude_data["oauthAccount"] = new_oauth
-    save_claude_json(claude_data)
+    try:
+        set_oauth_account(new_oauth)
+    except OSError as error:
+        print(c(Colors.RED, f"  {error}"))
+        return False
 
     # Replace Keychain credential (토큰 갱신 포함)
     credential_switched = False
@@ -490,8 +499,10 @@ def cmd_switch(account_id=None):
                 except (json.JSONDecodeError, IOError):
                     new_credential = None
 
-            if new_credential and set_keychain_credential(new_credential):
-                credential_switched = True
+            try:
+                credential_switched = bool(new_credential) and set_keychain_login(new_credential, read_keychain_item())
+            except OSError as error:
+                print(c(Colors.RED, f"  {error}"))
 
     # Update active account
     index["activeAccountId"] = account_id

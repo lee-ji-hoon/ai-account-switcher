@@ -12,10 +12,10 @@ from datetime import date
 
 from .account import is_setup_token_account
 from .config import ACCOUNTS_DIR
+from .keychain import KEYCHAIN_NOT_FOUND
 from .storage import _atomic_write, ensure_accounts_dir, load_index
 
 KEYCHAIN_SERVICE = "Switchboard-claude-setup-token"
-KEYCHAIN_NOT_FOUND = 44  # errSecItemNotFound 일 때 security 의 종료 코드
 ACTIVE_FILE = ACCOUNTS_DIR / "active-setup-token.json"  # shell_integration.py 의 claude 함수도 이 경로를 본다
 TOKEN_ENV = "CLAUDE_CODE_OAUTH_TOKEN"
 MARK_ENV = "SWITCHBOARD_SETUP_TOKEN_MARK"

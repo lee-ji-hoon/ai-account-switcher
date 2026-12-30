@@ -454,6 +454,42 @@ def cmd_refresh_all():
     return refreshed_count
 
 
+def save_current_credential(acc):
+    """Keychain에만 있는 현재 로그인의 최신 토큰을 이 계정의 파일에 저장한다.
+
+    Returns:
+        bool: Keychain을 다른 계정으로 덮어써도 최신 토큰을 잃지 않으면 True
+    """
+    # cc-fleet single-owner: fleet 계정이 현재 전역계정이어도 컨테이너가 owner →
+    # Keychain→파일 동기화 skip (choke-point를 안 타는 current-account 경로 가드).
+    if acc.get("id") in _cc_fleet_accounts():
+        log("INFO", f"[{acc['id']}] cc-fleet 전용 → current Keychain 동기화 skip (single-owner)")
+        return True
+    credential_file = acc.get("credentialFile")
+    kc_cred = get_keychain_credential()
+    if not credential_file or not is_credential_valid(kc_cred):
+        return False
+    credential_path = ACCOUNTS_DIR / credential_file
+    kc_expires = kc_cred.get("claudeAiOauth", {}).get("expiresAt", 0)
+    try:
+        file_cred = json.loads(credential_path.read_text())
+        file_expires = file_cred.get("claudeAiOauth", {}).get("expiresAt", 0)
+    except (json.JSONDecodeError, IOError, FileNotFoundError):
+        file_expires = 0
+    if kc_expires <= file_expires:
+        return True
+    # 소유자 검증: desync 윈도우 교차 오염 방지 (cmd_refresh_all과 동일)
+    if credential_matches_slot(kc_cred, acc) is not True:
+        log("WARN", f"[{acc['id']}] Keychain 토큰 소유자 불일치/확인불가 → 동기화 스킵")
+        return False
+    saved, recovery_path = persist_credential_file(kc_cred, credential_path)
+    if saved:
+        log("INFO", f"[{acc['id']}] Keychain → 파일 credential 동기화")
+    else:
+        log("WARN", f"[{acc['id']}] credential 동기화 실패 (recovery={recovery_path})")
+    return saved
+
+
 def cmd_refresh_expiring(hours=1):
     """만료 임박 토큰만 갱신 (UserPromptSubmit Hook용)
 
@@ -481,34 +517,7 @@ def cmd_refresh_expiring(hours=1):
     if current:
         for acc in index["accounts"]:
             if is_same_account(acc, current):
-                # cc-fleet single-owner: fleet 계정이 현재 전역계정이어도 컨테이너가 owner →
-                # Keychain→파일 동기화 skip (choke-point를 안 타는 current-account 경로 가드).
-                if acc.get("id") in _cc_fleet_accounts():
-                    log("INFO", f"[{acc['id']}] cc-fleet 전용 → current Keychain 동기화 skip (single-owner)")
-                    continue
-                credential_file = acc.get("credentialFile")
-                if credential_file:
-                    credential_path = ACCOUNTS_DIR / credential_file
-                    kc_cred = get_keychain_credential()
-                    if kc_cred and is_credential_valid(kc_cred):
-                        kc_expires = kc_cred.get("claudeAiOauth", {}).get("expiresAt", 0)
-                        try:
-                            file_cred = json.loads(credential_path.read_text())
-                            file_expires = file_cred.get("claudeAiOauth", {}).get("expiresAt", 0)
-                        except (json.JSONDecodeError, IOError, FileNotFoundError):
-                            file_expires = 0
-                        if kc_expires > file_expires:
-                            # 소유자 검증: desync 윈도우 교차 오염 방지 (cmd_refresh_all과 동일)
-                            if credential_matches_slot(kc_cred, acc) is not True:
-                                log("WARN", f"[{acc['id']}] Keychain 토큰 소유자 불일치/확인불가 → 동기화 스킵")
-                            else:
-                                saved, recovery_path = persist_credential_file(
-                                    kc_cred, credential_path
-                                )
-                                if saved:
-                                    log("INFO", f"[{acc['id']}] Keychain → 파일 credential 동기화")
-                                else:
-                                    log("WARN", f"[{acc['id']}] credential 동기화 실패 (recovery={recovery_path})")
+                save_current_credential(acc)
                 break
 
     for acc in index["accounts"]:

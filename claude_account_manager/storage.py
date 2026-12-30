@@ -46,6 +46,13 @@ def save_index(data):
     _atomic_write(INDEX_FILE, json.dumps(data, indent=2, ensure_ascii=False))
 
 
+def set_active_account_id(account_id):
+    """index.json 의 activeAccountId만 바꾼다."""
+    index = load_index()
+    index["activeAccountId"] = account_id
+    save_index(index)
+
+
 def update_profile_organization_name(profile_file, org_name):
     """profile 파일의 organizationName만 바꾼다. switch가 이 파일을 oauthAccount로 되돌려 쓴다."""
     if not profile_file:
@@ -76,6 +83,22 @@ def load_claude_json():
 def save_claude_json(data):
     """~/.claude.json 저장"""
     _atomic_write(CLAUDE_JSON, json.dumps(data, indent=2, ensure_ascii=False))
+
+
+def set_oauth_account(profile):
+    """~/.claude.json 의 oauthAccount만 바꾼다. profile이 None이면 뺀다. 파일을 읽을 수 없으면 쓰지 않고 OSError."""
+    # 열려 있는 claude도 이 파일을 쓰므로 저장 직전에 다시 읽는다.
+    try:
+        data = json.loads(CLAUDE_JSON.read_text())
+    except FileNotFoundError:
+        data = {}
+    except ValueError:
+        raise OSError("~/.claude.json 을 해석하지 못했습니다")
+    if profile is None:
+        data.pop("oauthAccount", None)
+    else:
+        data["oauthAccount"] = profile
+    save_claude_json(data)
 
 
 def get_current_account():

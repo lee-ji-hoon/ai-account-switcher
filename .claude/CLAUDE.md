@@ -56,7 +56,7 @@ ls ~/.claude/plugins/cache/lee-ji-hoon/account/
 | Hook | Trigger | Action |
 |------|---------|--------|
 | SessionStart | Session start | Auto-register account + refresh all tokens |
-| UserPromptSubmit | Message input | Refresh tokens expiring within 1 hour |
+| UserPromptSubmit | Message input | Refresh tokens expiring within 1 hour; when automatic switching is on, judge it in the background |
 
 ### OAuth Token Refresh
 - Endpoint: `https://platform.claude.com/v1/oauth/token`

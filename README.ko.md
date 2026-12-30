@@ -95,6 +95,7 @@ claude plugin install account@lee-ji-hoon
 
 - **계정 전환** — 로그아웃 없이 저장된 계정으로 즉시 전환
 - **setup-token 계정** — `claude setup-token`으로 만든 1년짜리 토큰도 등록해 `/login` 계정과 번갈아 사용
+- **자동 전환** — 지금 계정이 5시간이나 주간 한도에 닿으면 다른 계정으로 전환 (기본은 꺼짐)
 - **자동 토큰 갱신** — 세션 시작 시 모든 계정, 메시지 입력 시 만료 임박 토큰 갱신. 세션이나 훅이 도중에 끊겨도 새 토큰을 저장
 - **사용량 모니터링** — 현재 세션(5h) / 주간(7d) 사용량과 Fable 같은 모델별 주간 한도 프로그레스 바 (AGY 사용량은 Claude 계정과 병렬 조회)
 - **Plan 자동 감지** — Free / Pro / Team / Max5 / Max20
@@ -172,6 +173,7 @@ flowchart LR
 account              # 도움말
 account list         # 계정 목록
 account switch       # 대화형 전환
+account auto         # 자동 전환 설정과 상태
 account-list         # 단축 alias
 account-switch       # 단축 alias
 ```
@@ -188,10 +190,31 @@ claude               # 새 터미널에서 실행하면 그 토큰을 사용
 
 - 처음 등록한 뒤에는 새 터미널을 열어야 `claude`에 적용됩니다. `account launch`로도 실행할 수 있습니다.
 - `/login` 자격 증명은 바뀌지 않습니다. `account switch`에서 `/login` 계정을 고르면 원래대로 돌아갑니다.
-- 사용량은 `claude`에 짧은 질문을 보내 읽으므로 그 계정의 사용량을 조금 씁니다. 터미널은 10분, 메뉴바와 대시보드는 30분이 지났을 때만 다시 묻습니다.
+- 사용량은 `claude`에 짧은 질문을 보내 읽으므로 그 계정의 사용량을 조금 씁니다. 터미널 화면은 10분, 메뉴바와 대시보드, 터미널이 아닌 곳에서 부른 `list`(`/account:list`, 예약 작업)는 30분이 지났을 때만 다시 묻습니다.
 - `command claude`, 절대경로, IDE로 실행하거나 `CLAUDE_CONFIG_DIR`를 쓰는 세션에는 적용되지 않습니다.
 - Remote Control은 이 토큰으로 쓸 수 없습니다. 토큰은 자동으로 갱신되지 않으니 만료되면 새로 등록하세요.
 - 토큰은 `export`와 `push`에 포함되지 않습니다.
+
+### 자동 전환
+
+기본은 꺼져 있습니다. 켜면 메시지를 보낼 때 5분에 한 번까지 뒤에서 지금 계정을 확인하고, 한도에 닿았으면 이 Mac의 Claude 로그인을 다른 계정으로 바꿉니다.
+
+```bash
+account auto                             # 설정, 사용량, 지금이라면 무엇을 할지
+account auto on                          # 끄기는 account auto off
+account auto set 5h=90 week=95           # 모든 계정의 한도(%)
+account auto set work priority=1 5h=80   # 계정 하나. 우선순위 숫자가 작을수록 먼저
+account auto set personal use=off        # 이 계정으로 옮기지도, 이 계정에서 떠나지도 않음
+```
+
+- 토큰이 정상이고, 두 창의 사용률을 모두 알고, 둘 다 자기 한도까지 10%p 이상 남은 계정으로만 옮깁니다. 사용률을 모르는 계정으로는 옮기지 않습니다.
+- 우선순위, 10%p 단위로 묶은 5시간 사용률, 먼저 사라질 주간 몫이 큰 순서로 고릅니다. 우선순위가 높은 계정이 회복돼도 돌아가지 않습니다.
+- setup-token 계정은 `use=on` 으로 켤 때까지 쓰지 않습니다. 이 계정으로 옮기면 새로 실행하는 `claude` 에만 적용되고, 사용률은 30분 안에 확인한 값만 씁니다. 새 터미널이 Switchboard의 `claude` 셸 함수를 읽지 않으면 후보에서 뺍니다.
+- 전환에 실패하면 되돌리고 30분 동안 멈춥니다. 최근 20번의 전환은 `account auto` 에서 보이고, 바뀐 뒤 처음 메시지를 보낼 때 알립니다.
+- `CLAUDE_CONFIG_DIR` 를 쓰는 세션은 자동 전환을 일으키지도 따라가지도 않습니다.
+- 사람이 직접 고른 계정에서도 한도에 닿으면 떠납니다. 머무르려면 그 계정을 `use=off` 로 두세요.
+- 전환하면 이 Mac에서 켜 둔 Remote Control이 멈출 수 있습니다.
+- Claude Code 2.1.339부터는 열려 있던 대화를 다른 계정으로 이어 가기 전에 어느 계정을 쓸지 물을 수 있습니다. VS Code와 백그라운드 세션도 같습니다. 사람 없이 이어 가야 하면 그 창에서 «다시 묻지 않기» 를 고르거나 `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1` 을 설정하세요.
 
 ## 다중 PC 동기화 (선택)
 

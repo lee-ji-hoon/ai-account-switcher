@@ -12,6 +12,7 @@ from ..keychain import get_keychain_credential
 from ..token import TokenStatus
 from ..api import _fetch_usage_from_api, fetch_organization
 from ..account import estimate_plan, is_same_account, is_setup_token_account, _is_real_org, sync_organization_names
+from .auto_cmd import print_auto_switch_line
 from .setup_token_cmd import (
     active_setup_token_or_warn, print_claude_function_problem, print_setup_token_row, refresh_usage_on_screen,
 )
@@ -56,6 +57,7 @@ def cmd_list():
     print()
     print(c(Colors.BOLD, "  Claude 계정 목록"))
     print(c(Colors.DIM, "  " + "─" * 55))
+    print_auto_switch_line()
     active_setup_token = active_setup_token_or_warn(index)
 
     if not index["accounts"]:

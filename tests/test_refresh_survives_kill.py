@@ -212,10 +212,11 @@ class SwitchRefreshTest(unittest.TestCase):
                 load_index=mock.Mock(return_value={"accounts": [account]}),
                 save_index=mock.DEFAULT,
                 load_claude_json=mock.Mock(return_value={}),
-                save_claude_json=mock.DEFAULT,
+                set_oauth_account=mock.DEFAULT,
                 get_current_account=mock.Mock(return_value={}),
                 get_keychain_credential=mock.Mock(return_value=None),
-                set_keychain_credential=mock.DEFAULT,
+                read_keychain_item=mock.Mock(return_value=None),
+                set_keychain_login=mock.DEFAULT,
                 refresh_stored_credential=mock.Mock(return_value=(rotated, None)),
                 _fetch_usage_from_api=mock.Mock(return_value=None),
                 deactivate_setup_token=mock.Mock(return_value=True),
@@ -223,7 +224,7 @@ class SwitchRefreshTest(unittest.TestCase):
             ) as patched, contextlib.redirect_stdout(io.StringIO()):
                 switch_cmd.cmd_switch("target")
 
-        patched["set_keychain_credential"].assert_called_once_with(rotated)
+        patched["set_keychain_login"].assert_called_once_with(rotated, None)
 
 
 if __name__ == "__main__":

@@ -96,6 +96,7 @@ After installation, your current account is automatically registered on session 
 
 - **Account Switching** — Switch to saved accounts instantly without logging out
 - **setup-token Accounts** — Register the one-year token from `claude setup-token` and switch between it and your `/login` accounts
+- **Automatic Switching** — Optionally move to another account when the current one reaches its 5h or weekly limit (off by default)
 - **Auto Token Refresh** — Refreshes all tokens on session start; refreshes expiring tokens on each message; a rotated token is saved even if the session or hook is interrupted
 - **Usage Monitoring** — Current session (5h) / weekly (7d) usage with progress bars, plus model-scoped weekly limits such as Fable (AGY usage is fetched in parallel with Claude accounts)
 - **Auto Plan Detection** — Free / Pro / Team / Max5 / Max20
@@ -173,6 +174,7 @@ After installation, you can use it directly from the terminal:
 account              # Help
 account list         # List accounts
 account switch       # Interactive switch
+account auto         # Automatic switching: settings and status
 account-list         # Shortcut alias
 account-switch       # Shortcut alias
 ```
@@ -189,10 +191,31 @@ claude               # In a new terminal, runs with that token
 
 - Open a new terminal after the first registration so that `claude` picks it up, or run `account launch`.
 - Your `/login` credential is left untouched. Choose a `/login` account in `account switch` to go back.
-- Usage is read by sending `claude` one short question, which consumes a little of that account's quota. Terminal screens ask again after 10 minutes, the menu-bar app and dashboard after 30.
+- Usage is read by sending `claude` one short question, which consumes a little of that account's quota. Terminal screens ask again after 10 minutes; the menu-bar app, the dashboard, and a `list` that does not run in a terminal (`/account:list`, scheduled jobs) after 30.
 - It does not apply to `command claude`, absolute paths, IDEs, or sessions using `CLAUDE_CONFIG_DIR`.
 - Remote Control does not work with this token. The token is not refreshed automatically; register a new one when it expires.
 - Tokens are excluded from `export` and `push`.
+
+### Automatic switching
+
+Off by default. When it is on, sending a message checks the current account at most every 5 minutes, in the background, and changes the Claude login on this Mac once a limit is reached.
+
+```bash
+account auto                             # Settings, usage, and what it would do now
+account auto on                          # Or: account auto off
+account auto set 5h=90 week=95           # Limits for every account (percent)
+account auto set work priority=1 5h=80   # One account; a lower priority number goes first
+account auto set personal use=off        # Never move to or away from this account
+```
+
+- An account is a candidate only if its token works, both usage windows are known, and both are at least 10 points below its limits. It never moves to an account whose usage is unknown.
+- Candidates are ordered by priority, then by 5h usage in steps of 10 points, then by the weekly quota that would be lost soonest. It does not move back when a higher-priority account recovers.
+- setup-token accounts are excluded until you turn them on with `use=on`: switching to one only affects newly started `claude` processes, and only usage checked within the last 30 minutes counts. They are also skipped while new terminals do not load Switchboard's `claude` shell function.
+- A failed switch is undone and pauses automatic switching for 30 minutes. The last 20 moves are shown by `account auto`, and the next message tells you about a move.
+- Sessions using `CLAUDE_CONFIG_DIR` neither trigger it nor follow it.
+- It also leaves an account you switched to by hand once that account reaches a limit. Set `use=off` on an account to stay on it.
+- A switch may stop Remote Control on this Mac.
+- Claude Code 2.1.339 and later can ask which account to use before an existing conversation continues on another account, including in VS Code and background sessions. Choose "don't ask again" there, or set `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1`, if sessions must continue unattended.
 
 ## Multi-Mac Sync (Optional)
 
