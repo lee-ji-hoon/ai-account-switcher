@@ -9,7 +9,7 @@ from ..config import __version__
 from ..ui import c, Colors
 from ..storage import load_index, save_index, get_current_account
 from ..version import UPDATE_COMMAND, check_for_updates
-from .setup_token_cmd import active_setup_token_or_warn, print_setup_token_status
+from .setup_token_cmd import active_setup_token_or_warn, print_claude_function_problem, print_setup_token_status
 
 
 def cmd_current():
@@ -19,6 +19,7 @@ def cmd_current():
         print()
         print(c(Colors.BOLD, "  현재 계정"))
         print_setup_token_status(active_setup_token)
+        print_claude_function_problem()
         print()
         return
 

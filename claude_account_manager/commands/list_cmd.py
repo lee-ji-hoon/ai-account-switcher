@@ -12,8 +12,9 @@ from ..keychain import get_keychain_credential
 from ..token import TokenStatus
 from ..api import _fetch_usage_from_api, fetch_organization
 from ..account import estimate_plan, is_same_account, is_setup_token_account, _is_real_org, sync_organization_names
-from ..setup_token_usage import BY_HAND, refresh as refresh_setup_token_usage
-from .setup_token_cmd import active_setup_token_or_warn, print_setup_token_row
+from .setup_token_cmd import (
+    active_setup_token_or_warn, print_claude_function_problem, print_setup_token_row, refresh_usage_on_screen,
+)
 
 
 def _get_token_expires_at(credential):
@@ -106,7 +107,7 @@ def cmd_list():
         expires_at_map = {}
         organization_map = {}
 
-        refresh_setup_token_usage(index["accounts"], BY_HAND)
+        refresh_usage_on_screen(index["accounts"])
         max_workers = min(len(index["accounts"]), 8)
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
             for result in executor.map(fetch_account_usage, index["accounts"]):
@@ -250,6 +251,9 @@ def cmd_list():
                             expire_color = Colors.DIM
                             expire_str = f"{hours}h {minutes}m"
                         print(f"      {c(Colors.DIM, '토큰')} {c(expire_color, f'🔑 {expire_str} 후 만료')}")
+
+        if active_setup_token:
+            print_claude_function_problem()
 
     # Codex 섹션
     from ..codex_provider import (

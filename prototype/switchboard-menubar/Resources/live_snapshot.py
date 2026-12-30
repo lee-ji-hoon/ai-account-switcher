@@ -148,7 +148,8 @@ def claude_provider() -> dict:
     from claude_account_manager.storage import get_current_account, load_index
 
     index = load_index()
-    refresh(index["accounts"], BY_ITSELF)
+    # Every provider in the app waits for this snapshot.
+    refresh(index["accounts"], BY_ITSELF, limit=15)
     current = get_current_account()
     accounts = []
     active_id = ""

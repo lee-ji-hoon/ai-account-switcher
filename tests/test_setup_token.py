@@ -1,4 +1,5 @@
 """setup-token 계정을 가짜 HOME, security, claude, 네트워크 위에서 명령 단위로 검증한다."""
+import fcntl
 import json
 import os
 import pty
@@ -93,6 +94,7 @@ FAKE_CLAUDE = r'''#!/bin/sh
 printf '%s\0' "$#" "$@" > "$HOME/claude-argv"
 env > "$HOME/claude-env"
 echo >> "$HOME/claude-calls"
+[ ! -e "$HOME/claude-child" ] || { sleep 60 & echo "$$ $!" > "$HOME/claude-child"; }
 [ ! -e "$HOME/claude-swaps-keychain" ] || cp "$HOME/claude-swaps-keychain" "$HOME/fake-keychain.json"
 [ ! -e "$HOME/claude-answer" ] || cat "$HOME/claude-answer"
 [ ! -e "$HOME/claude-pause" ] || exec sleep "$(cat "$HOME/claude-pause")"
@@ -1005,6 +1007,43 @@ class UsageTest(SetupTokenTestCase):
         self.assert_token_confined(completed.stdout, completed.stderr)
         return completed.stdout
 
+    def terminal(self, *args):
+        """자기 터미널에서 도는 명령의 (pid, 터미널)."""
+        pid, terminal = pty.fork()
+        if pid == 0:
+            os.chdir(str(self.home))
+            os.execve(sys.executable, [sys.executable, str(MANAGER)] + list(args), self.environment)
+        return pid, terminal
+
+    def screen(self, terminal, until=None):
+        """until이 나올 때까지, 없으면 명령이 끝날 때까지 터미널에 나온 글자."""
+        output = b""
+        while until is None or until.encode() not in output:
+            self.assertTrue(select.select([terminal], [], [], 40)[0], output.decode("utf-8", "replace"))
+            try:
+                chunk = os.read(terminal, 4096)
+            except OSError:
+                break
+            if not chunk:
+                break
+            output += chunk
+        return output.decode("utf-8", "replace")
+
+    def assert_processes_ended(self):
+        """가짜 claude와 그 자식이 모두 끝났다."""
+        for pid in map(int, (self.home / "claude-child").read_text().split()):
+            deadline = time.monotonic() + 5
+            with self.subTest(pid=pid), self.assertRaises(ProcessLookupError):
+                while time.monotonic() < deadline:
+                    os.kill(pid, 0)
+                    time.sleep(0.05)
+                os.kill(pid, signal.SIGKILL)
+
+    def old_record(self, minutes=31, **changes):
+        """minutes분 전에 22%, 36%로 답을 받은 기록."""
+        return dict({"outcome": "answered", "checkedAt": int(time.time()) - minutes * 60, "fiveHour": 22,
+                     "fiveHourResetAt": 4102444800, "sevenDay": 36, "sevenDayResetAt": 4102444800}, **changes)
+
     def snapshot_account(self):
         snapshot = json.loads(self.run_script(
             "prototype/switchboard-menubar/Resources/live_snapshot.py", "json.dumps(loaded['claude_provider']())"))
@@ -1069,6 +1108,70 @@ class UsageTest(SetupTokenTestCase):
                     show()
                     self.assertEqual(questions, self.questions() - before)
 
+    def test_failure_delays_the_next_question_only_briefly(self):
+        self.activate()
+        for show, minutes_to_questions in (
+                (lambda: self.manager("list"), {1: 0, 3: 1}), (self.snapshot_account, {5: 0, 7: 1})):
+            for minutes, questions in minutes_to_questions.items():
+                failed_at = int(time.time()) - minutes * 60
+                for record in ({"outcome": "not-started", "checkedAt": failed_at},
+                               self.old_record(failure="not-started", failedAt=failed_at)):
+                    with self.subTest(minutes=minutes, record=record):
+                        self.write_usage({self.ID: record})
+                        before = self.questions()
+                        show()
+                        self.assertEqual(questions, self.questions() - before)
+        self.write_usage({self.ID: self.old_record(5, failure="not-started", failedAt=int(time.time()) - 240)})
+        self.manager("list")
+        self.assertEqual(4, self.questions())
+
+        self.answer(FAILED)
+        self.write_usage({self.ID: {"outcome": "not-started", "checkedAt": int(time.time()) - 180}})
+        for _ in range(2):
+            self.assertNotIn("찾지 못했거나", self.manager("list").stdout)
+        self.assertEqual(5, self.questions())
+
+    def test_failure_keeps_the_last_usage_and_says_when_it_was_checked(self):
+        self.activate()
+        record = self.old_record()
+        checked = time.strftime("%H:%M", time.localtime(record["checkedAt"]))
+
+        def unusable_claude():
+            (self.home / "bin" / "claude").write_text("#!/nonexistent/interpreter\n")
+
+        for fail, reason in ((lambda: self.answer(FAILED), "이유를 알 수 없습니다"), (unusable_claude, "찾지 못했거나")):
+            with self.subTest(reason):
+                self.setUp()
+                self.activate()
+                fail()
+                self.write_usage({self.ID: record})
+                for command in ("list", "current"):
+                    output = self.manager(command).stdout
+                    self.assertRegex(output, r"현재 .*22%")
+                    self.assertRegex(output, r"토큰 정상 · (\d\d-\d\d )?%s 확인 · .*%s" % (checked, reason))
+                self.assertRegex(self.dashboard_row(), r"22%%.*36%%.*%s 확인" % checked)
+                account = self.snapshot_account()
+                self.assertEqual([22, 36], [window["usedPercent"] for window in account["usage"]])
+                self.assertRegex(account["benefits"][0]["detail"], r"%s 확인$" % checked)
+
+    def test_refused_token_is_never_hidden_by_an_older_or_a_failed_answer(self):
+        self.write_usage({self.ID: self.old_record()})
+        self.answer(*AUTH_FAILED)
+        self.manager("list")
+        self.write_usage({self.ID: dict(self.usage_store()[self.ID], checkedAt=int(time.time()) - 31 * 60)})
+        self.answer(FAILED)
+        output = self.manager("list").stdout
+        self.assertEqual(2, self.questions())
+        self.assertIn("claude 가 토큰을 거절했습니다", output)
+        self.assertNotIn("22%", output)
+        self.assertEqual("unavailable", self.snapshot_account()["health"])
+
+    def test_usage_above_the_limit_is_shown_as_full(self):
+        self.answer(_limits(1.03, 0.36), ANSWERED)
+        output = self.manager("list").stdout
+        self.assertRegex(output, r"현재 .*100%")
+        self.assertRegex(output, r"주간 .*36%")
+
     def test_failures_are_named_kept_and_never_quoted(self):
         def shape(five_hour):
             return {"type": "rate_limit_event", "rate_limit_info": {"unifiedWindows": {"five_hour": five_hour}}}
@@ -1080,7 +1183,8 @@ class UsageTest(SetupTokenTestCase):
             "사용량 확인 불가 · 토큰 정상": [
                 [ANSWERED], [{"type": "rate_limit_event", "rate_limit_info": CLAUDE_WORDS}, ANSWERED],
                 [shape({"resetsAt": 4102444800}), ANSWERED], [shape({"utilization": "0.2"}), ANSWERED],
-                [shape({"utilization": 22, "resetsAt": 4102444800}), ANSWERED], [shape(0.2), ANSWERED],
+                [shape({"utilization": -0.1}), ANSWERED], [shape({"utilization": float("nan")}), ANSWERED],
+                [shape({"utilization": float("inf")}), ANSWERED], [shape(0.2), ANSWERED],
             ],
         }
         for reason, streams in cases.items():
@@ -1107,6 +1211,7 @@ class UsageTest(SetupTokenTestCase):
         (self.home / "claude-pause").write_text("60")
         for events, outcome in (([], "timeout"), ([_limits(1, 0.5, "rejected")], "limited")):
             with self.subTest(outcome=outcome):
+                (self.home / "claude-child").write_text("")
                 self.answer(*events)
                 completed = subprocess.run(
                     [sys.executable, "-c",
@@ -1117,31 +1222,145 @@ class UsageTest(SetupTokenTestCase):
                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
                 self.assertEqual(outcome, completed.stdout.strip(), completed.stderr)
                 self.assertEqual([], list((self.home / "tmp").iterdir()))
+                self.assert_processes_ended()
 
-    def test_ctrl_c_ends_the_question_and_keeps_no_record(self):
+    def test_process_left_by_claude_does_not_hold_the_answer(self):
+        (self.home / "claude-child").write_text("")
+        started = time.monotonic()
+        self.assertIn("22%", self.manager("list").stdout)
+        self.assertLess(time.monotonic() - started, 20)
+        self.assert_processes_ended()
+
+    def test_waiting_for_another_screen_counts_toward_the_limit(self):
         (self.home / "claude-pause").write_text("60")
-        pid, terminal = pty.fork()
-        if pid == 0:
-            os.chdir(str(self.home))
-            os.execve(sys.executable, [sys.executable, str(MANAGER), "list"], self.environment)
-        try:
-            deadline = time.monotonic() + 30
-            while not self.questions() and time.monotonic() < deadline:
-                select.select([], [], [], 0.05)
-            os.write(terminal, b"\x03")
-            while True:
-                self.assertTrue(select.select([terminal], [], [], 20)[0], "Ctrl-C 뒤에도 끝나지 않음")
+        self.answer()
+        self.write_usage({self.ID: self.old_record()})
+        self.assertLess(self.refresh_while_another_screen_asks(""), 6.5)
+        self.assertEqual((0, None), (self.questions(), self.usage_store()[self.ID].get("failure")),
+                         "답을 받기 어려운 시간만 남았는데 물었다")
+        self.assertLess(self.refresh_while_another_screen_asks("usage.ANSWER_TAKES = 0\n"), 6.5)
+        record = self.usage_store()[self.ID]
+        self.assertEqual((1, "timeout", 22), (self.questions(), record["failure"], record["fiveHour"]))
+
+    def refresh_while_another_screen_asks(self, setting):
+        """차례를 기다렸다가 묻는 확인에 걸린 시간."""
+        completed = subprocess.run(
+            [sys.executable, "-c",
+             "import fcntl, threading, time\n"
+             "from claude_account_manager import setup_token_usage as usage\n" + setting +
+             "lock = open(str(usage.LOCK_FILE), 'w')\n"
+             "fcntl.flock(lock, fcntl.LOCK_EX)\n"
+             "threading.Timer(2, lock.close).start()\n"
+             "started = time.monotonic()\n"
+             "usage.refresh([{'id': '%s', 'authType': 'setup-token'}], usage.BY_HAND, limit=5)\n"
+             "print(time.monotonic() - started)" % self.ID],
+            env=dict(self.environment, PYTHONPATH=str(REPO_ROOT)), cwd=str(self.home), timeout=60,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+        self.assertEqual("", completed.stderr)
+        return float(completed.stdout)
+
+    def test_menubar_shows_the_stored_usage_when_another_screen_keeps_asking(self):
+        self.write_usage({self.ID: self.old_record()})
+        with open(str(self.accounts / ".setup-token-usage.lock"), "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            started = time.monotonic()
+            account = self.snapshot_account()
+        self.assertLess(time.monotonic() - started, 25)
+        self.assertEqual((0, 22), (self.questions(), account["usage"][0]["usedPercent"]))
+
+    def test_leaving_the_screen_ends_the_question_and_keeps_no_record(self):
+        def press(key):
+            def leave(terminal):
+                os.write(terminal, key)
+                # macOS에서는 남은 출력을 읽어 주지 않으면 프로세스가 끝나지 못한다.
+                self.screen(terminal)
+                os.close(terminal)
+            return leave
+
+        for name, leave in (("Ctrl-C", press(b"\x03")), ("Ctrl-\\", press(b"\x1c")), ("터미널 닫기", os.close)):
+            with self.subTest(name):
+                self.setUp()
+                (self.home / "claude-pause").write_text("60")
+                (self.home / "claude-child").write_text("")
+                pid, terminal = self.terminal("list")
+                ended, deadline = 0, time.monotonic() + 40
                 try:
-                    if not os.read(terminal, 4096):
-                        break
-                except OSError:
-                    break
-        finally:
-            os.close(terminal)
-            os.kill(pid, signal.SIGKILL)
-            os.waitpid(pid, 0)
-        self.assertEqual({}, self.usage_store())
+                    self.assertIn("사용량 확인 중", self.screen(terminal, until="사용량 확인 중"))
+                    while not (self.home / "claude-child").read_text() and time.monotonic() < deadline:
+                        time.sleep(0.05)
+                    left = time.monotonic()
+                    leave(terminal)
+                    while not ended and time.monotonic() < deadline:
+                        time.sleep(0.05)
+                        ended = os.waitpid(pid, os.WNOHANG)[0]
+                finally:
+                    if not ended:
+                        os.kill(pid, signal.SIGKILL)
+                        os.waitpid(pid, 0)
+                self.assertEqual(pid, ended, "화면을 떠나도 끝나지 않음")
+                self.assertLess(time.monotonic() - left, 15)
+                self.assert_processes_ended()
+                self.assertEqual({}, self.usage_store())
+                self.assertEqual([], list((self.home / "tmp").iterdir()))
+
+    def test_ending_the_registration_check_ends_claude_too(self):
+        (self.home / "claude-pause").write_text("60")
+        (self.home / "claude-child").write_text("")
+        check = subprocess.Popen(
+            [sys.executable, "-c", "from claude_account_manager import setup_token_usage as usage\n"
+                                   "usage.ask_claude('%s')" % TOKEN],
+            env=dict(self.environment, PYTHONPATH=str(REPO_ROOT)), cwd=str(self.home))
+        deadline = time.monotonic() + 20
+        while not (self.home / "claude-child").read_text() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        check.terminate()
+        self.assertNotEqual(0, check.wait(timeout=20))
+        self.assert_processes_ended()
         self.assertEqual([], list((self.home / "tmp").iterdir()))
+
+    def test_only_a_terminal_that_waits_for_an_answer_is_told(self):
+        notice = "사용량 확인 중"
+        self.assertNotIn(notice, self.manager("list").stdout)
+        pid, terminal = self.terminal("list")
+        self.assertNotIn(notice, self.screen(terminal))
+        os.waitpid(pid, 0)
+        os.close(terminal)
+
+        self.write_usage({})
+        pid, terminal = self.terminal("switch")
+        self.assertIn(notice, self.screen(terminal, until="22%"))
+        os.kill(pid, signal.SIGKILL)
+        os.waitpid(pid, 0)
+        os.close(terminal)
+
+        self.write_usage({})
+        self.write_keychain({key: value for key, value in self.keychain().items() if not key.startswith(SERVICE)})
+        pid, terminal = self.terminal("list")
+        self.assertNotIn(notice, self.screen(terminal))
+        os.waitpid(pid, 0)
+        os.close(terminal)
+
+    def test_token_is_given_to_the_cli_and_never_to_the_desktop_app(self):
+        cli = self.home / ".claude" / "local" / "claude"
+        cli.parent.mkdir()
+        (self.home / "bin" / "claude").rename(cli)
+        app = self.home / "Claude.app" / "Contents" / "MacOS" / "Claude"
+        app.parent.mkdir(parents=True)
+        app.write_text('#!/bin/sh\ntouch "$HOME/desktop-app"\n')
+        app.chmod(0o755)
+        (self.home / "bin" / "claude").symlink_to(app)
+        launch = [sys.executable, str(REPO_ROOT / "bin" / "claude-launch"), "-c"]
+
+        self.assertIn("22%", self.manager("list").stdout)
+        self.assertIsNotNone(self.launched())
+        self.activate()
+        subprocess.run(launch, env=self.environment, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+        self.assertEqual(TOKEN, self.launched()[1][TOKEN_ENV])
+        self.assertFalse((self.home / "desktop-app").exists())
+
+        self.active_file.unlink()
+        subprocess.run(launch, env=self.environment, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+        self.assertTrue((self.home / "desktop-app").exists())
 
     def test_several_accounts_are_asked_together_with_their_own_token(self):
         self.write_index(self.index()["accounts"] + [dict(self.entry(self.ID), id="setup-token-team", name="team")])
@@ -1203,6 +1422,20 @@ class OtherCommandsTest(SetupTokenTestCase):
                 self.assertIn("추정", output)
                 self.assertIn("확인 불가", output)
         self.assertNotIn(TOKEN, self.network())
+
+    def test_list_and_current_say_when_claude_stopped_following_the_active_account(self):
+        fragment = self.home / ".config" / "claude-account-manager" / "shell.sh"
+        fragment.parent.mkdir(parents=True)
+        (self.home / ".zshrc").write_text('. "$HOME/.config/claude-account-manager/shell.sh"\n')
+        for text, active, warned in (
+                (render_fragment(), True, False), ("alias account='_account_mgr_run'\n", True, True),
+                ("alias account='_account_mgr_run'\n", False, False)):
+            fragment.write_text(text)
+            self.activate() if active else self.active_file.unlink()
+            for command in ("list", "current"):
+                with self.subTest(command, active=active, warned=warned):
+                    output = self.manager(command, env={"SHELL": "/bin/zsh"}).stdout
+                    self.assertEqual(warned, "claude 에는 적용되지 않" in output, output)
 
     def test_check_does_not_blame_the_network_or_ask_for_login(self):
         self.activate()

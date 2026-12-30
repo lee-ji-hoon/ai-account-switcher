@@ -18,6 +18,8 @@ from ..ui import c, Colors, make_progress_bar
 from ..storage import load_index, get_current_account
 from ..account import estimate_plan, is_same_account, _is_real_org
 from ..api import get_real_usage
+from ..setup_token import MARK_ENV
+from ..setup_token_usage import find_claude
 from ..token import TokenStatus
 from .setup_token_cmd import active_setup_token_or_warn, launch_environment, print_setup_token_status
 
@@ -186,12 +188,13 @@ def _find_running_sessions():
 
 def _exec_claude(args):
     """claude 명령 실행 (현재 프로세스를 교체)"""
-    claude_path = _find_claude()
+    environment = launch_environment()
+    # 표식은 setup-token을 넣은 환경에만 있다.
+    claude_path = find_claude() if MARK_ENV in environment else _find_claude()
     if not claude_path:
         print(c(Colors.RED, "  claude 명령을 찾을 수 없습니다."))
         return
 
-    environment = launch_environment()
     print()
     # Python 3.8은 파이프로 연결된 stderr를 모아 두고, exec는 그것을 버린다.
     sys.stderr.flush()
