@@ -10,6 +10,7 @@ Claude Code Multi-Account Manager의 구현 원리와 동작 방식을 설명합
 ├── accounts/                       # 다중 계정 데이터
 │   ├── index.json                  # 계정 목록 (메타데이터)
 │   ├── active-setup-token.json     # 지금 쓰는 setup-token 계정의 ID (쓰지 않으면 없음)
+│   ├── .setup-token-usage.json     # setup-token 계정별 마지막 사용량과 확인 시각 (토큰 없음)
 │   ├── profile_{id}.json           # 계정별 프로필
 │   └── credential_{id}.json        # 계정별 OAuth credential
 └── plugins/
@@ -134,13 +135,18 @@ sequenceDiagram
 | 토큰 | macOS Keychain `Switchboard-claude-setup-token` (계정 ID별) |
 | 이름, 플랜, 만료일 | `index.json` 의 `authType: "setup-token"` 항목 |
 | 활성 여부 | `active-setup-token.json` |
+| 마지막 사용량과 확인 시각 | `.setup-token-usage.json` (계정 ID별, 토큰 없음) |
 
-- 등록은 터미널에서 `account add-setup-token` 으로만 합니다. 토큰은 숨김 입력으로 받습니다.
+- 등록은 터미널에서 `account add` 를 실행해 setup-token을 고릅니다. 토큰은 숨김 입력으로 받습니다.
+- 토큰만으로는 이메일과 플랜을 알 수 없어, 토큰을 만든 `/login` 계정을 골라 그 정보를 복사합니다. 같은 이메일과 조직을 다시 고르면 토큰과 만료일만 바꿉니다.
 - 전환은 `active-setup-token.json` 만 쓰거나 지웁니다. `.claude.json` 과 Claude Code의 Keychain 항목은 그대로입니다.
 - 셸 함수 `claude` 와 `account launch` 는 활성 계정이 있으면 `CLAUDE_CODE_OAUTH_TOKEN` 을 그 프로세스에만 넣습니다. 함께 넣는 `SWITCHBOARD_SETUP_TOKEN_MARK` (토큰의 SHA-256)로 사용자가 직접 넣은 값과 구분합니다.
 - 토큰을 읽지 못하면 `/login` 계정으로 넘어가지 않고 멈춥니다.
 - `CLAUDE_CONFIG_DIR` 가 있는 세션과, 셸 함수를 거치지 않는 실행(`command claude`, 절대경로, IDE)에는 적용되지 않습니다. 이미 `claude` 라는 셸 함수가 있으면 덮어쓰지 않고, 활성 계정이 있을 때 셸을 열면 알립니다.
 - 갱신하지 않고, `export` 와 `push` 에서 제외합니다.
+- 사용량 API 권한이 없는 토큰이라, 사용량은 `claude -p` 로 짧은 질문을 보내고 함께 오는 `rate_limit_event` 에서 읽습니다. 플러그인 훅이 돌지 않도록 빈 `CLAUDE_CONFIG_DIR` 와 `--safe-mode` 로 실행합니다.
+- 물을 때마다 그 계정의 사용량을 조금 씁니다. 그래서 `list`, `switch` 선택 화면, `check` 는 마지막 확인에서 10분, 메뉴바와 대시보드는 30분이 지났을 때만 다시 묻고 훅에서는 묻지 않습니다. 실패한 결과도 저장해 같은 간격을 지킵니다.
+- 등록할 때도 저장하기 전에 한 번 묻습니다. 인증이 거절되면 저장하지 않고, 그 밖의 이유로 확인하지 못하면 저장할지 묻습니다.
 
 ### 3. 토큰 자동 갱신
 

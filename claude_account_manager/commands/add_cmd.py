@@ -13,6 +13,7 @@ from ..keychain import get_keychain_credential
 from ..account import detect_plan_from_credential, generate_account_name, generate_account_id, is_account_duplicate, get_org_info, _is_real_org
 from ..owner import credential_matches_identity, credential_matches_slot
 from ..token import is_credential_valid
+from .setup_token_cmd import TOKEN_PREFIX, register_setup_token
 
 
 def cmd_add(name=None):
@@ -20,7 +21,15 @@ def cmd_add(name=None):
     from ..codex_provider import is_codex_available, add_codex_account
     from ..agy_provider import is_agy_available, add_agy_account
 
-    options = [("claude", "Claude  (현재 Claude Code 로그인)")]
+    if name and TOKEN_PREFIX in name:
+        print(c(Colors.RED, "  토큰은 명령 인자로 받지 않습니다. 셸 기록에 남았으니 새 토큰을 발급해 쓰세요."))
+        return False
+    is_terminal = sys.stdin.isatty()
+    if is_terminal:
+        # 한글을 지울 때 바이트 일부가 남을 수 있다. UTF-8이 아닌 바이트가 이름에 섞이면 목록을 저장하지 못한다.
+        sys.stdin.reconfigure(errors="ignore")
+
+    options = [("claude", "Claude  (/login 계정 또는 setup-token)")]
     if is_codex_available():
         options.append(("codex", "Codex   (현재 ~/.codex/auth.json)"))
     if is_agy_available():
@@ -72,6 +81,27 @@ def cmd_add(name=None):
                 print(c(Colors.RED, f"  ✗ {msg}"))
             print()
             return ok
+
+    # pipe로 답을 넣는 호출(skills/add의 echo "1")은 다음 질문의 답을 준 것이라 여기서 묻지 않는다.
+    if is_terminal:
+        print()
+        print(c(Colors.BOLD, "  Claude 계정을 어떻게 등록할까요?"))
+        print(c(Colors.DIM, "  " + "─" * 40))
+        print("  [1] 현재 /login 계정 저장")
+        print("  [2] setup-token 으로 등록 (1년짜리 토큰)")
+        print(c(Colors.DIM, "  " + "─" * 40))
+        print(f"  {c(Colors.DIM, '번호를 입력하세요 (기본: 1)')}: ", end="", flush=True)
+        try:
+            choice = input().strip()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            print("취소됨")
+            return False
+        if choice == "2":
+            return register_setup_token(name)
+        if choice not in ("", "1"):
+            print("잘못된 번호입니다. 1이나 2를 입력하세요.")
+            return False
 
     current = get_current_account()
     if not current:

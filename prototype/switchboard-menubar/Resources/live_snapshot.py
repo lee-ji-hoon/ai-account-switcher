@@ -102,13 +102,21 @@ def _private_account_file(root, filename):
 
 
 def _setup_token_account(stored) -> dict:
-    """A setup-token account has no owner or usage lookup; only its local state is known."""
+    """A setup-token account has no owner lookup; its usage comes from the store shared with the CLI."""
+    from claude_account_manager import setup_token_usage
     from claude_account_manager.setup_token import is_past_expiry, token_problem
 
-    if token_problem(stored["id"]):
+    record = setup_token_usage.stored(stored["id"])
+    if token_problem(stored["id"]) or (record and record["outcome"] == setup_token_usage.REFUSED):
         health = "unavailable"
     else:
         health = "expiring" if is_past_expiry(stored) else "ready"
+    usage = setup_token_usage.usage(record)
+    windows = [_window(label, usage[key], usage[key + "ResetAt"])
+               for label, key in (("5시간", "fiveHour"), ("주간", "sevenDay")) if usage[key] is not None]
+    checked = "사용량 확인 전"
+    if record:
+        checked = "사용량 %s 확인%s" % (setup_token_usage.checked_at(record), "" if windows else " 실패")
     return {
         "id": f"claude-{stored['id']}",
         "name": stored.get("name") or stored["id"],
@@ -116,11 +124,12 @@ def _setup_token_account(stored) -> dict:
         "plan": f"{stored.get('plan', '?')} · setup-token",
         "health": health,
         "switchable": health == "ready",
-        "usage": [],
+        "usage": windows,
+        # The card draws only the first benefit, so the check time shares its detail.
         "benefits": [{
             "label": "토큰 만료",
             "amount": stored["tokenExpiresOn"],
-            "detail": "추정" if stored["tokenExpiryEstimated"] else "입력값",
+            "detail": "%s · %s" % ("추정" if stored["tokenExpiryEstimated"] else "입력값", checked),
             "isExpiringSoon": False,
         }],
         "origin": "live",
@@ -134,9 +143,11 @@ def claude_provider() -> dict:
     from claude_account_manager.keychain import get_keychain_credential
     from claude_account_manager.owner import credential_matches_slot
     from claude_account_manager.setup_token import SetupTokenError, active_account
+    from claude_account_manager.setup_token_usage import BY_ITSELF, refresh
     from claude_account_manager.storage import get_current_account, load_index
 
     index = load_index()
+    refresh(index["accounts"], BY_ITSELF)
     current = get_current_account()
     accounts = []
     active_id = ""

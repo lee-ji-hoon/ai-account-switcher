@@ -154,9 +154,6 @@ def get_usage_for_account(account):
     Tries: 1) credential file token, 2) Keychain (for active account).
     Returns dict or None.
     """
-    if account.get("authType") == "setup-token":
-        return None
-
     cred_file = account.get("credentialFile")
     if cred_file:
         cred = load_json(ACCOUNTS_DIR / cred_file)
@@ -170,6 +167,16 @@ def get_usage_for_account(account):
     if kc_cred:
         return fetch_usage_for_credential(kc_cred)
     return None
+
+
+def get_setup_token_usage(account):
+    """Return (usage, note) for a setup-token account from the store shared with the account CLI."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    from claude_account_manager import setup_token_usage
+
+    setup_token_usage.refresh([account], setup_token_usage.BY_ITSELF)
+    record = setup_token_usage.stored(account["id"])
+    return setup_token_usage.usage(record), setup_token_usage.note(record)
 
 
 # ── Tmux sessions ──────────────────────────────────────────────────
@@ -272,7 +279,10 @@ def render_dashboard():
                 token_str = f"🚫 blocked ({blocked_at[:10]})" if blocked_at else "🚫 blocked"
 
             # Usage from API
-            usage = get_usage_for_account(acct)
+            if acct.get("authType") == "setup-token":
+                usage, token_str = get_setup_token_usage(acct)
+            else:
+                usage = get_usage_for_account(acct)
             five_h = usage_bar(usage.get("fiveHour") if usage else None)
             seven_d = usage_bar(usage.get("sevenDay") if usage else None)
 

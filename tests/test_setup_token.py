@@ -2,7 +2,10 @@
 import json
 import os
 import pty
+import re
+import select
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -29,7 +32,7 @@ LOGIN_KEY = "Claude Code-credentials|switchboard-test"
 ARGUMENTS = ["-p", "공백 있는 한글 인자", "a  b", "", "$HOME;'\"*"]
 
 FAKE_SECURITY = r'''#!@PYTHON@ -S
-import json, os, shlex, sys
+import json, os, shlex, signal, sys
 
 home = os.environ["HOME"]
 store_path = os.path.join(home, "fake-keychain.json")
@@ -62,10 +65,16 @@ def run(args):
         return 36
     if command == "add-generic-password":
         store[key] = options["-w"]
+        interrupt_path = os.path.join(home, "interrupt-save")
+        interrupts = os.path.exists(interrupt_path)
     elif store.pop(key, None) is None:
         return 44
     with open(store_path, "w") as store_file:
         json.dump(store, store_file)
+    if command == "add-generic-password" and interrupts:
+        os.unlink(interrupt_path)
+        os.kill(os.getppid(), signal.SIGINT)
+        signal.pause()
     return 0
 
 
@@ -79,8 +88,28 @@ sys.exit(run(sys.argv[1:]))
 FAKE_CLAUDE = r'''#!/bin/sh
 printf '%s\0' "$#" "$@" > "$HOME/claude-argv"
 env > "$HOME/claude-env"
+echo >> "$HOME/claude-calls"
+[ ! -e "$HOME/claude-swaps-keychain" ] || cp "$HOME/claude-swaps-keychain" "$HOME/fake-keychain.json"
+[ ! -e "$HOME/claude-answer" ] || cat "$HOME/claude-answer"
+[ ! -e "$HOME/claude-pause" ] || exec sleep "$(cat "$HOME/claude-pause")"
 exit "${FAKE_CLAUDE_EXIT:-0}"
 '''
+
+CLAUDE_WORDS = "claude가 출력한 말"
+ANSWERED = {"type": "result", "subtype": "success", "is_error": False, "result": CLAUDE_WORDS}
+FAILED = {"type": "result", "subtype": "success", "is_error": True, "result": CLAUDE_WORDS}
+AUTH_FAILED = [
+    {"type": "system", "subtype": "api_retry", "error_status": 401, "error": "authentication_failed"},
+    {"type": "assistant", "error": "authentication_failed", "message": {"content": CLAUDE_WORDS}},
+    FAILED,
+]
+
+
+def _limits(five_hour, seven_day, status="allowed"):
+    windows = {name: {"utilization": utilization, "resetsAt": 4102444800, "status": status}
+               for name, utilization in (("five_hour", five_hour), ("seven_day", seven_day))}
+    return {"type": "rate_limit_event", "rate_limit_info": {
+        "status": status, "resetsAt": 4102444800, "rateLimitType": "five_hour", "unifiedWindows": windows}}
 
 FAKE_NETWORK = r'''
 import json, os, urllib.error, urllib.request
@@ -151,8 +180,9 @@ class SetupTokenTestCase(unittest.TestCase):
         (guard / "sitecustomize.py").write_text(FAKE_NETWORK)
         self.environment = {
             "HOME": str(self.home), "USER": "switchboard-test", "LANG": "en_US.UTF-8",
-            "PATH": "%s:/usr/bin:/bin" % binaries, "PYTHONPATH": str(guard),
+            "PATH": "%s:/usr/bin:/bin" % binaries, "PYTHONPATH": str(guard), "TMPDIR": str(self.home / "tmp"),
         }
+        (self.home / "tmp").mkdir()
 
         plugin = self.home / ".claude" / "plugins" / "cache" / "local" / "account"
         plugin.mkdir(parents=True)
@@ -207,6 +237,20 @@ class SetupTokenTestCase(unittest.TestCase):
     def activate(self, account_id="setup-token-max"):
         self.active_file.write_text(json.dumps({"accountId": account_id}))
 
+    def answer(self, *events):
+        """가짜 claude가 stream-json으로 낼 줄. 문자열은 그대로 낸다."""
+        (self.home / "claude-answer").write_text("".join(
+            (event if isinstance(event, str) else json.dumps(event)) + "\n" for event in events))
+
+    def questions(self):
+        """지금까지 claude를 실행한 횟수."""
+        path = self.home / "claude-calls"
+        return len(path.read_text().splitlines()) if path.exists() else 0
+
+    def usage_store(self):
+        path = self.accounts / ".setup-token-usage.json"
+        return json.loads(path.read_text()) if path.exists() else {}
+
     def manager(self, *args, **options):
         environment = dict(self.environment, **options.pop("env", {}))
         completed = subprocess.run(
@@ -248,7 +292,8 @@ class SetupTokenTestCase(unittest.TestCase):
             for output in outputs:
                 self.assertNotIn(token, output)
             for path in self.home.rglob("*"):
-                if path.is_symlink() or not path.is_file() or path.name in ("fake-keychain.json", "claude-env"):
+                if path.is_symlink() or not path.is_file() or path.name in (
+                        "fake-keychain.json", "claude-env", "claude-swaps-keychain"):
                     continue
                 if REPO_ROOT in path.resolve().parents:
                     continue
@@ -264,102 +309,275 @@ class SetupTokenTestCase(unittest.TestCase):
 
 
 class RegisterTest(SetupTokenTestCase):
-    def register(self, answers, args=(), env=None):
-        """실제 터미널처럼 pty에서 등록 명령을 돌리고 화면에 나온 글자를 돌려준다."""
-        pid, terminal = pty.fork()
-        if pid == 0:
-            os.chdir(str(self.home))
-            os.execve(sys.executable, [sys.executable, str(MANAGER), "add-setup-token"] + list(args),
-                      dict(self.environment, TERM="dumb", **(env or {})))
-        screen, seen, deadline = b"", 0, time.monotonic() + 30
-        for prompt, answer in list(answers) + [(None, None)]:
-            while prompt is None or prompt.encode() not in screen[seen:]:
-                self.assertLess(time.monotonic(), deadline, screen.decode(errors="replace"))
-                try:
-                    chunk = os.read(terminal, 4096)
-                except OSError:
-                    chunk = b""
-                if not chunk:
-                    break
-                screen += chunk
-            if prompt is not None:
-                self.assertIn(prompt, screen[seen:].decode(errors="replace"))
-                seen = len(screen)
-                os.write(terminal, answer.encode() + b"\n")
-        os.close(terminal)
-        status = os.waitpid(pid, 0)[1]
-        text = screen.decode(errors="replace")
-        self.assertNotIn("Traceback", text)
-        self.assert_token_confined(text)
-        return os.WEXITSTATUS(status), text
-
-    NEW_ACCOUNT = [
-        ("계정 이름", "업무 Max"), ("이메일", ""), ("플랜 번호", "4"), ("만료일", ""),
-        ("토큰", TOKEN), ("저장할까요", ""),
-    ]
+    METHOD = "어떻게 등록할까요"
+    SECRET = [("토큰 (화면", TOKEN), ("저장할까요", "")]
+    TYPED = [("계정 이름", "업무 Max"), ("이메일", ""), ("플랜 번호", "4"), ("만료일 YYYY", "")] + SECRET
+    NOT_LISTED = ("계정 번호", "3")
 
     def setUp(self):
         super().setUp()
         self.write_index(self.index()["accounts"][:2])
         self.write_keychain({LOGIN_KEY: json.dumps(_login_credential("home"))})
+        self.answer(_limits(0.22, 0.36), ANSWERED)
 
-    def test_registers_token_from_hidden_prompt_into_its_own_keychain_item(self):
+    def add(self, answers, args=(), env=None):
+        """실제 터미널처럼 pty에서 account add 를 돌리고 화면에 나온 글자를 돌려준다."""
+        pid, terminal = pty.fork()
+        if pid == 0:
+            os.chdir(str(self.home))
+            os.execve(sys.executable, [sys.executable, str(MANAGER), "add"] + list(args),
+                      dict(self.environment, TERM="dumb", **(env or {})))
+        screen, seen = b"", 0
+        try:
+            for prompt, answer in list(answers) + [(None, None)]:
+                while prompt is None or prompt.encode() not in screen[seen:]:
+                    if not select.select([terminal], [], [], 30)[0]:
+                        self.fail("%r 를 기다리다 멈춤\n%s" % (prompt, screen.decode(errors="replace")))
+                    try:
+                        chunk = os.read(terminal, 4096)
+                    except OSError:
+                        chunk = b""
+                    if not chunk:
+                        break
+                    screen += chunk
+                if prompt is not None:
+                    self.assertIn(prompt, screen[seen:].decode(errors="replace"))
+                    seen = len(screen)
+                    os.write(terminal, (answer if isinstance(answer, bytes) else answer.encode()) + b"\n")
+        finally:
+            os.close(terminal)
+            os.kill(pid, signal.SIGKILL)
+            os.waitpid(pid, 0)
+        text = screen.decode(errors="replace")
+        self.assertNotIn("Traceback", text)
+        self.assert_token_confined(text)
+        return text
+
+    def register(self, answers, args=(), env=None):
+        """setup-token 등록을 고른다. 계정을 고르는 순서는 home(지금 로그인), work, 직접 입력이다."""
+        return self.add([(self.METHOD, "2")] + list(answers), args, env)
+
+    def pick(self, number, expiry="", token=TOKEN, args=(), env=None):
+        """/login 계정을 골라 등록하고 목록에서 마지막 항목을 돌려준다."""
+        screen = self.register([("계정 번호", number), ("만료일 YYYY", expiry), ("토큰 (화면", token),
+                                ("저장할까요", "")], args, env)
+        return self.index()["accounts"][-1], screen
+
+    def setup_token_items(self):
+        return {key: value for key, value in self.keychain().items() if key.startswith(SERVICE)}
+
+    def test_enter_copies_the_account_that_is_logged_in_now(self):
         started_on = date.today()
-        code, screen = self.register(self.NEW_ACCOUNT)
+        login_files = {path: path.read_bytes() for path in self.accounts.glob("*_*.json")}
+        login_entries = self.index()["accounts"]
+        account, screen = self.pick("")
 
-        self.assertEqual(0, code, screen)
-        account = self.index()["accounts"][-1]
-        self.assertEqual("업무 Max", account["name"])
-        self.assertEqual("Max20", account["plan"])
+        self.assertEqual(("home", "home@example.test", "Pro"),
+                         (account["name"], account["emailLabel"], account["plan"]), screen)
         self.assertIn(account["tokenExpiresOn"],
                       {one_year_after(day).isoformat() for day in (started_on, date.today())})
         self.assertTrue(account["tokenExpiryEstimated"])
         self.assertIn("추정", screen)
-        self.assertEqual(TOKEN, self.keychain()[SERVICE + "|" + account["id"]])
+        self.assertIn("토큰으로는 계정을 확인할 수 없어", screen)
+        self.assertEqual({SERVICE + "|" + account["id"]: TOKEN}, self.setup_token_items())
         self.assertFalse(self.active_file.exists())
+        self.assertEqual(login_entries, self.index()["accounts"][:2])
+        self.assertEqual(login_files, {path: path.read_bytes() for path in self.accounts.glob("*_*.json")})
         self.assert_login_untouched()
 
-    def test_account_registered_with_the_login_email_is_not_taken_for_the_login_account(self):
-        answers = [(prompt, "home@example.test" if prompt == "이메일" else answer)
-                   for prompt, answer in self.NEW_ACCOUNT]
-        self.assertEqual(0, self.register(answers)[0])
-        registered = self.index()["accounts"][-1]
+    def test_registered_account_is_never_taken_for_the_login_account(self):
+        registered = self.pick("")[0]
         for command in ("auto-add", "refresh-all", "refresh-expiring"):
             self.manager(command)
 
+        self.assertEqual("", registered["email"], "3.3.1 훅은 email만 보고 /login 토큰을 복사한다")
         self.assertEqual(registered, self.entry(registered["id"]))
         self.assertFalse((self.accounts / ("credential_%s.json" % registered["id"])).exists())
         self.assertEqual(2, self.manager("list").stdout.count("home@example.test"))
 
+    def test_login_account_that_is_not_saved_yet_can_be_picked(self):
+        for owner, plan in (("home-uuid", "Pro"), ("someone-else", "?")):
+            with self.subTest(keychain_owner=owner):
+                self.setUp()
+                self.login_profile["accountUuid"] = "home-uuid"
+                (self.home / ".claude.json").write_text(json.dumps({"oauthAccount": self.login_profile}))
+                cache = self.accounts / ".token-owner-cache.json"
+                cache.write_text(cache.read_text().replace("home-uuid", owner))
+                self.write_index([self.entry("work")])
+                account, screen = self.pick("")
+                self.assertEqual(("home", "home@example.test", plan),
+                                 (account["name"], account["emailLabel"], account["plan"]), screen)
+
+    def test_given_name_replaces_only_the_copied_name(self):
+        account = self.pick("2", args=["업무", "Max"])[0]
+        self.assertEqual(("업무 Max", "work@example.test"), (account["name"], account["emailLabel"]))
+
+    def test_picking_the_same_account_again_replaces_its_token_and_expiry(self):
+        before = self.pick("", args=["업무"])[0]
+        after = self.pick("", expiry="2099-01-02", token=NEW_TOKEN)[0]
+
+        self.assertEqual(dict(before, tokenExpiresOn="2099-01-02", tokenExpiryEstimated=False), after)
+        self.assertEqual(3, len(self.index()["accounts"]))
+        self.assertEqual({SERVICE + "|" + after["id"]: NEW_TOKEN}, self.setup_token_items())
+
+    def test_same_name_and_email_in_another_organization_is_another_account(self):
+        self.write_index([self.entry("home"), dict(
+            self.entry("home"), id="home_team", organizationName="Team A", organizationUuid="org-a")])
+        self.pick("1")
+        account, screen = self.pick("2", token=NEW_TOKEN)
+
+        self.assertEqual("Team A", account["organizationName"])
+        self.assertIn("@Team A", screen)
+        self.assertEqual({TOKEN, NEW_TOKEN}, set(self.setup_token_items().values()))
+        self.assertEqual(4, len(self.index()["accounts"]))
+
+    def test_account_that_is_not_listed_is_typed_in(self):
+        self.register([self.NOT_LISTED] + self.TYPED)
+        account = self.index()["accounts"][-1]
+        self.assertEqual(("업무 Max", "", "Max20"), (account["name"], account["emailLabel"], account["plan"]))
+
+        self.register([self.NOT_LISTED, ("만료일 YYYY", ""), ("토큰 (화면", NEW_TOKEN), ("저장할까요", "")],
+                      args=["업무", "Max"])
+        self.assertEqual({SERVICE + "|" + account["id"]: NEW_TOKEN}, self.setup_token_items())
+
+    def test_logged_out_mac_without_accounts_goes_straight_to_typing(self):
+        (self.home / ".claude.json").write_text("{}")
+        self.write_index([])
+        self.assertIn("/login 하세요", self.add([(self.METHOD, "1")]))
+        screen = self.register(self.TYPED)
+        self.assertNotIn("어느 계정의 토큰", screen)
+        self.assertEqual(["업무 Max"], [acc["name"] for acc in self.index()["accounts"]])
+
+    def test_stray_bytes_of_an_erased_letter_are_dropped_from_the_name(self):
+        for label, env in (("UTF-8", {}), ("C", {"LANG": "C"})):
+            for source in ("입력", "인자"):
+                with self.subTest(locale=label, source=source):
+                    self.setUp()
+                    typed = [("계정 이름", b"\xebsmile")] if source == "입력" else []
+                    screen = self.register([self.NOT_LISTED] + typed + self.TYPED[1:],
+                                           args=[] if typed else [b"\xebsmile"], env=env)
+                    self.assertIn("smile [Max20]", screen)
+                    self.assertEqual("smile", self.index()["accounts"][-1]["name"])
+
+    def test_token_with_a_stray_byte_is_refused(self):
+        screen = self.register([("계정 번호", ""), ("만료일 YYYY", ""), ("토큰 (화면", b"\xeb" + TOKEN.encode())])
+        self.assertIn("setup-token 형식이 아닙니다", screen)
+        self.assertEqual({}, self.setup_token_items())
+
+    def test_failed_save_puts_the_keychain_back(self):
+        def unwritable_folder():
+            self.accounts.chmod(0o500)
+            self.addCleanup(self.accounts.chmod, 0o700)
+
+        def unwritable_text():
+            index = self.index()
+            index["accounts"][1]["createdAt"] = "\udceb"
+            self.write_index(index["accounts"])
+
+        def interrupted():
+            (self.home / "interrupt-save").touch()
+
+        def discarded():
+            return {"FAKE_KEYCHAIN_DISCARDS_WRITES": "1"}
+
+        for failure in (unwritable_folder, unwritable_text, interrupted, discarded):
+            for already_registered in (False, True):
+                with self.subTest(failure=failure.__name__, already_registered=already_registered):
+                    self.setUp()
+                    if already_registered:
+                        self.pick("")
+                    env = failure()
+                    before = self.index()["accounts"], self.setup_token_items()
+                    screen = self.pick("", expiry="2099-01-02", token=NEW_TOKEN, env=env)[1]
+                    self.assertIn("등록하지 않았습니다", screen)
+                    self.assertNotIn("되돌리지 못했습니다", screen)
+                    self.assertEqual(before, (self.index()["accounts"], self.setup_token_items()))
+
+    def test_token_left_in_the_keychain_is_reported(self):
+        self.accounts.chmod(0o500)
+        self.addCleanup(self.accounts.chmod, 0o700)
+        screen = self.pick("", env={"FAKE_KEYCHAIN_REFUSES_DELETE": "1"})[1]
+        self.assertIn("setup-token-home 도 되돌리지 못했습니다", screen)
+
+    def test_keychain_item_that_is_not_a_token_can_be_replaced(self):
+        account_id = self.pick("")[0]["id"]
+        self.write_keychain(dict(self.keychain(), **{SERVICE + "|" + account_id: "잘린 값"}))
+        self.assertIn("형식", self.manager("list").stdout)
+        self.pick("", token=NEW_TOKEN)
+        self.assertEqual({SERVICE + "|" + account_id: NEW_TOKEN}, self.setup_token_items())
+
+    def test_locked_keychain_keeps_the_registered_token(self):
+        account_id = self.pick("")[0]["id"]
+        screen = self.pick("", token=NEW_TOKEN, env={"FAKE_KEYCHAIN_LOCKED": "1"})[1]
+        self.assertIn("잠겨", screen)
+        self.assertEqual({SERVICE + "|" + account_id: TOKEN}, self.setup_token_items())
+
+    def test_token_that_claude_refuses_is_not_saved(self):
+        self.answer(*AUTH_FAILED)
+        screen = self.register([("계정 번호", ""), ("만료일 YYYY", ""), ("토큰 (화면", TOKEN)])
+        self.assertIn("거절", screen)
+        self.assertNotIn("저장할까요", screen)
+        self.assertNotIn(CLAUDE_WORDS, screen)
+        self.assertEqual({}, self.setup_token_items())
+        self.assertEqual(2, len(self.index()["accounts"]))
+
+    def test_token_that_could_not_be_checked_is_saved_only_when_asked(self):
+        def broken_claude():
+            (self.home / "bin" / "claude").write_text("#!/nonexistent/interpreter\n")
+
+        for reason, prepare in (
+            ("한도 초과", lambda: self.answer(_limits(1, 0.5, "rejected"), dict(FAILED, error="rate_limit"))),
+            ("이유를 알 수 없습니다", lambda: self.answer()),
+            ("실행하지 못했습니다", broken_claude),
+        ):
+            for answer, saved in (("", 0), ("y", 1)):
+                with self.subTest(reason=reason, answer=answer):
+                    self.setUp()
+                    prepare()
+                    screen = self.register([("계정 번호", ""), ("만료일 YYYY", ""), ("토큰 (화면", TOKEN),
+                                            ("저장할까요", answer)])
+                    self.assertIn(reason, screen)
+                    self.assertEqual(saved, len(self.setup_token_items()))
+                    self.assertEqual(2 + saved, len(self.index()["accounts"]))
+
+    def test_check_before_saving_is_what_the_screens_show(self):
+        self.pick("")
+        self.answer(_limits(0.51, 0.62), ANSWERED)
+        self.pick("", token=NEW_TOKEN)
+        output = self.manager("list").stdout
+        self.assertIn("51%", output)
+        self.assertEqual(2, self.questions())
+
     def test_default_expiry_of_a_leap_day_registration_is_a_real_date(self):
         self.assertEqual(date(2029, 2, 28), one_year_after(date(2028, 2, 29)))
 
-    def test_same_name_replaces_the_token_instead_of_adding_an_account(self):
-        self.register(self.NEW_ACCOUNT)
-        before = self.index()["accounts"][-1]
-        code, screen = self.register(
-            [("만료일", "2099-01-02"), ("토큰", NEW_TOKEN), ("저장할까요", "y")], args=["업무", "Max"])
+    def test_choice_follows_the_provider_menu(self):
+        (self.home / ".codex").mkdir()
+        (self.home / ".codex" / "auth.json").write_text("{}")
+        screen = self.add([("어떤 계정을 추가할까요", "1"), (self.METHOD, "2"), ("계정 번호", ""), ("만료일 YYYY", "")]
+                          + self.SECRET)
+        self.assertRegex(screen, r"\[1\] Claude .*setup-token")
+        self.assertEqual(1, len(self.setup_token_items()))
 
-        self.assertEqual(0, code, screen)
-        self.assertEqual(3, len(self.index()["accounts"]))
-        after = self.index()["accounts"][-1]
-        self.assertEqual((before["id"], "Max20", "2099-01-02", False),
-                         (after["id"], after["plan"], after["tokenExpiresOn"], after["tokenExpiryEstimated"]))
-        self.assertEqual(NEW_TOKEN, self.keychain()[SERVICE + "|" + after["id"]])
+    def test_enter_at_the_choice_saves_the_login_account(self):
+        self.write_index([self.entry("work")])
+        screen = self.add([(self.METHOD, "")])
+        self.assertEqual("home@example.test", self.index()["accounts"][-1]["email"], screen)
 
-    def test_keychain_that_drops_the_write_leaves_no_account(self):
-        code, screen = self.register(self.NEW_ACCOUNT, env={"FAKE_KEYCHAIN_DISCARDS_WRITES": "1"})
+    def test_piped_answer_still_goes_to_the_login_account_question(self):
+        saved = self.accounts / "credential_home.json"
+        saved.write_text("{}")
+        (self.home / "one").write_text("1\n")
+        with open(str(self.home / "one")) as answer:
+            completed = self.manager("add", stdin=answer)
+        self.assertNotIn(self.METHOD, completed.stdout)
+        self.assertEqual(_login_credential("home"), json.loads(saved.read_text()), completed.stdout)
 
-        self.assertNotEqual(0, code)
-        self.assertEqual(["home", "work"], [acc["id"] for acc in self.index()["accounts"]])
-        self.assertIn("Keychain", screen)
-
-    def test_token_is_refused_as_an_argument_and_without_a_terminal(self):
-        for label, value in (("토큰을 인자로 줌", TOKEN), ("터미널이 아님", "업무 Max")):
-            with self.subTest(label):
-                completed = self.manager("add-setup-token", value)
-                self.assertNotEqual(0, completed.returncode)
-                self.assertEqual(["home", "work"], [acc["id"] for acc in self.index()["accounts"]])
+    def test_token_given_as_the_name_is_refused(self):
+        self.write_index([self.entry("work")])
+        completed = self.manager("add", TOKEN)
+        self.assertIn("인자", completed.stdout)
+        self.assertEqual(["work"], [acc["id"] for acc in self.index()["accounts"]])
 
 
 class SwitchTest(SetupTokenTestCase):
@@ -620,6 +838,213 @@ class LauncherTest(SetupTokenTestCase):
         self.assertIn("Keychain", completed.stdout + completed.stderr)
 
 
+class UsageTest(SetupTokenTestCase):
+    ID = "setup-token-max"
+
+    def setUp(self):
+        super().setUp()
+        self.answer(_limits(0.22, 0.36), ANSWERED)
+
+    def write_usage(self, store):
+        (self.accounts / ".setup-token-usage.json").write_text(json.dumps(store))
+
+    def run_script(self, script, expression):
+        completed = subprocess.run(
+            [sys.executable, "-c", "import json, runpy, sys; loaded = runpy.run_path(sys.argv[1]); print(%s)" % expression,
+             str(REPO_ROOT / script)],
+            env=self.environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+        self.assertEqual(0, completed.returncode, completed.stderr)
+        self.assert_token_confined(completed.stdout, completed.stderr)
+        return completed.stdout
+
+    def snapshot_account(self):
+        snapshot = json.loads(self.run_script(
+            "prototype/switchboard-menubar/Resources/live_snapshot.py", "json.dumps(loaded['claude_provider']())"))
+        return next(acc for acc in snapshot["accounts"] if acc["name"] == "max")
+
+    def dashboard_row(self):
+        page = self.run_script("bin/claude-dashboard", "loaded['render_dashboard']()")
+        return next(line for line in page.splitlines() if "| max |" in line)
+
+    def test_screens_share_one_answer_and_say_when_it_was_checked(self):
+        self.activate()
+        for command in ("list", "switch", "check", "current"):
+            with self.subTest(command):
+                output = self.manager(command).stdout
+                self.assertRegex(output, r"현재 .*22% \| ⏱ \d+h \d+m")
+                self.assertRegex(output, r"주간 .*36% \| ⏱ \d+h \d+m")
+                self.assertRegex(output, r"\d\d:\d\d 확인")
+        self.assertRegex(self.dashboard_row(), r"22%.*36%.*\d\d:\d\d 확인")
+        account = self.snapshot_account()
+        self.assertEqual([("5시간", 22), ("주간", 36)],
+                         [(window["label"], window["usedPercent"]) for window in account["usage"]])
+        self.assertRegex(account["benefits"][0]["detail"], r"사용량 \d\d:\d\d 확인$")
+        self.assertEqual(1, self.questions())
+        self.assertNotIn(TOKEN, self.network())
+
+    def test_question_is_asked_in_an_isolated_claude(self):
+        self.manager("list", env={
+            "ANTHROPIC_API_KEY": "fake-key", "CLAUDE_CODE_USE_BEDROCK": "1", "CLAUDECODE": "1",
+            TOKEN_ENV: USER_TOKEN, MARK_ENV: "fake-mark"})
+        argv, environment = self.launched()
+
+        self.assertEqual("-p", argv[0])
+        for option in ("--safe-mode", "--no-session-persistence", "--strict-mcp-config", "--disable-slash-commands"):
+            self.assertIn(option, argv)
+        self.assertEqual("", argv[argv.index("--tools") + 1])
+        self.assertNotIn(TOKEN, " ".join(argv))
+        self.assertEqual(TOKEN, environment[TOKEN_ENV])
+        self.assertEqual({TOKEN_ENV, "CLAUDE_CONFIG_DIR"}, {
+            name for name in environment if name.startswith(("CLAUDE", "ANTHROPIC", "SWITCHBOARD"))})
+        for folder in (environment["CLAUDE_CONFIG_DIR"], environment["PWD"]):
+            self.assertIn(self.home / "tmp", Path(folder).resolve().parents)
+        self.assertEqual([], list((self.home / "tmp").iterdir()))
+
+    def test_question_is_repeated_only_after_the_interval_of_the_screen(self):
+        self.activate()
+        self.manager("list")
+        record = self.usage_store()[self.ID]
+        by_hand = {9: 0, 11: 1, -60: 1}
+        by_itself = {11: 0, 29: 0, 31: 1}
+        for name, show, minutes_to_questions in (
+            ("list", lambda: self.manager("list"), by_hand),
+            ("switch", lambda: self.manager("switch"), by_hand),
+            ("check", lambda: self.manager("check"), by_hand),
+            ("current", lambda: self.manager("current"), {31: 0}),
+            ("menubar", self.snapshot_account, by_itself),
+            ("dashboard", self.dashboard_row, by_itself),
+        ):
+            for minutes, questions in minutes_to_questions.items():
+                with self.subTest(screen=name, minutes=minutes):
+                    self.write_usage({self.ID: dict(record, checkedAt=int(time.time()) - minutes * 60)})
+                    before = self.questions()
+                    show()
+                    self.assertEqual(questions, self.questions() - before)
+
+    def test_failures_are_named_kept_and_never_quoted(self):
+        def shape(five_hour):
+            return {"type": "rate_limit_event", "rate_limit_info": {"unifiedWindows": {"five_hour": five_hour}}}
+
+        cases = {
+            "거절": [AUTH_FAILED],
+            "한도 초과": [[_limits(1, 0.5, "rejected"), FAILED], [dict(FAILED, error="rate_limit")]],
+            "이유를 알 수 없습니다": [[], ["{\"type\": \"result\", ", CLAUDE_WORDS], [FAILED], ["[]", "1", "null"]],
+            "사용량 확인 불가 · 토큰 정상": [
+                [ANSWERED], [{"type": "rate_limit_event", "rate_limit_info": CLAUDE_WORDS}, ANSWERED],
+                [shape({"resetsAt": 4102444800}), ANSWERED], [shape({"utilization": "0.2"}), ANSWERED],
+                [shape({"utilization": 22, "resetsAt": 4102444800}), ANSWERED], [shape(0.2), ANSWERED],
+            ],
+        }
+        for reason, streams in cases.items():
+            for events in streams:
+                with self.subTest(reason=reason, events=events):
+                    self.setUp()
+                    self.answer(*events)
+                    for _ in range(2):
+                        output = self.manager("list").stdout
+                        self.assertRegex(output, re.escape(reason) + r".* \d\d:\d\d 확인")
+                        self.assertNotIn(CLAUDE_WORDS, output + json.dumps(self.usage_store(), ensure_ascii=False))
+                    self.assertEqual(1, self.questions())
+
+    def test_reset_time_of_another_shape_leaves_only_the_percentage(self):
+        for resets_at in ("soon", 4102444800000, None):
+            with self.subTest(resets_at=resets_at):
+                self.setUp()
+                event = _limits(0.22, 0.36)
+                event["rate_limit_info"]["unifiedWindows"]["five_hour"]["resetsAt"] = resets_at
+                self.answer(event, ANSWERED)
+                self.assertRegex(self.manager("list").stdout, r"현재 .*22%\n")
+
+    def test_claude_that_does_not_finish_is_stopped(self):
+        (self.home / "claude-pause").write_text("60")
+        for events, outcome in (([], "timeout"), ([_limits(1, 0.5, "rejected")], "limited")):
+            with self.subTest(outcome=outcome):
+                self.answer(*events)
+                completed = subprocess.run(
+                    [sys.executable, "-c",
+                     "from claude_account_manager import setup_token_usage as usage\n"
+                     "usage.ANSWER_TIMEOUT = 2\n"
+                     "print(usage.ask_claude('%s')['outcome'])" % TOKEN],
+                    env=dict(self.environment, PYTHONPATH=str(REPO_ROOT)), cwd=str(self.home), timeout=30,
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+                self.assertEqual(outcome, completed.stdout.strip(), completed.stderr)
+                self.assertEqual([], list((self.home / "tmp").iterdir()))
+
+    def test_ctrl_c_ends_the_question_and_keeps_no_record(self):
+        (self.home / "claude-pause").write_text("60")
+        pid, terminal = pty.fork()
+        if pid == 0:
+            os.chdir(str(self.home))
+            os.execve(sys.executable, [sys.executable, str(MANAGER), "list"], self.environment)
+        try:
+            deadline = time.monotonic() + 30
+            while not self.questions() and time.monotonic() < deadline:
+                select.select([], [], [], 0.05)
+            os.write(terminal, b"\x03")
+            while True:
+                self.assertTrue(select.select([terminal], [], [], 20)[0], "Ctrl-C 뒤에도 끝나지 않음")
+                try:
+                    if not os.read(terminal, 4096):
+                        break
+                except OSError:
+                    break
+        finally:
+            os.close(terminal)
+            os.kill(pid, signal.SIGKILL)
+            os.waitpid(pid, 0)
+        self.assertEqual({}, self.usage_store())
+        self.assertEqual([], list((self.home / "tmp").iterdir()))
+
+    def test_several_accounts_are_asked_together_with_their_own_token(self):
+        self.write_index(self.index()["accounts"] + [dict(self.entry(self.ID), id="setup-token-team", name="team")])
+        self.write_keychain(dict(self.keychain(), **{SERVICE + "|setup-token-team": NEW_TOKEN}))
+        self.assertEqual(2, self.manager("list").stdout.count("22%"))
+        self.assertEqual(2, self.questions())
+        self.assertEqual({self.ID, "setup-token-team"}, set(self.usage_store()))
+
+    def test_claude_that_cannot_be_started_is_named(self):
+        (self.home / "bin" / "claude").write_text("#!/nonexistent/interpreter\n")
+        self.assertRegex(self.manager("list").stdout, r"확인 불가 · claude 를 찾지 못했거나 .* \d\d:\d\d 확인")
+
+    def test_screens_opened_together_ask_once(self):
+        (self.home / "claude-pause").write_text("1")
+        screens = [subprocess.Popen([sys.executable, str(MANAGER), "list"], env=self.environment, cwd=str(self.home),
+                                    stdout=subprocess.PIPE, universal_newlines=True) for _ in range(3)]
+        for screen in screens:
+            self.assertIn("22%", screen.communicate()[0])
+        self.assertEqual(1, self.questions())
+
+    def test_answer_for_a_token_replaced_meanwhile_is_dropped(self):
+        (self.home / "claude-swaps-keychain").write_text(
+            json.dumps(dict(self.keychain(), **{SERVICE + "|" + self.ID: NEW_TOKEN})))
+        self.manager("list")
+        self.assertEqual({}, self.usage_store())
+
+    def test_record_that_cannot_be_read_is_asked_again(self):
+        now = int(time.time())
+        for number, store in enumerate((
+                [], {self.ID: None}, {self.ID: {"outcome": "answered", "checkedAt": "12:00"}},
+                {self.ID: {"outcome": "다음 버전의 결과", "checkedAt": now}}), 1):
+            with self.subTest(store=store):
+                self.write_usage(store)
+                self.assertIn("22%", self.manager("list").stdout)
+                self.assertEqual(number, self.questions())
+
+    def test_removing_the_account_forgets_its_usage(self):
+        self.manager("list")
+        self.assertEqual({self.ID}, set(self.usage_store()))
+        (self.home / "yes").write_text("y\n")
+        with open(str(self.home / "yes")) as answer:
+            self.manager("remove", self.ID, stdin=answer)
+        self.assertEqual({}, self.usage_store())
+
+    def test_refused_token_is_not_offered_for_switching_in_the_menubar(self):
+        self.answer(*AUTH_FAILED)
+        account = self.snapshot_account()
+        self.assertEqual(("unavailable", False, []), (account["health"], account["switchable"], account["usage"]))
+        self.assertRegex(account["benefits"][0]["detail"], r"사용량 \d\d:\d\d 확인 실패$")
+
+
 class OtherCommandsTest(SetupTokenTestCase):
     def test_list_check_and_current_describe_the_active_setup_token_account(self):
         self.activate()
@@ -661,7 +1086,13 @@ class OtherCommandsTest(SetupTokenTestCase):
                 self.assertNotIn("setup-token-max", completed.stdout + completed.stderr)
         self.assertEqual(before, self.entry("setup-token-max"))
         self.assertTrue(self.active_file.exists())
-        self.assertEqual("", self.network())
+        self.assertEqual(("", 0), (self.network(), self.questions()))
+
+    def test_rename_needs_a_name_that_can_be_written(self):
+        for typed, name in ((b"\xeb", "work"), (b"\xebsmile", "smile")):
+            with self.subTest(typed=typed):
+                self.manager("rename", "work", typed)
+                self.assertEqual(name, self.entry("work")["name"])
 
     def test_auto_add_registers_a_login_account_that_shares_the_email(self):
         self.write_index([acc for acc in self.index()["accounts"] if acc["id"] != "home"])

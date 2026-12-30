@@ -84,16 +84,36 @@ def store_token(account_id, token):
         return False
 
 
-def read_token(account_id):
+def find_token(account_id):
+    """Keychain 항목의 값 그대로. 항목이 없으면 None, 읽지 못하면 SetupTokenError."""
     result = _run_security(["find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", account_id, "-w"])
     if result.returncode == KEYCHAIN_NOT_FOUND:
-        raise SetupTokenError("Keychain에 이 계정의 토큰이 없습니다. account add-setup-token 으로 다시 등록하세요")
-    token = result.stdout.strip()
-    if result.returncode != 0 or not is_token(token):
+        return None
+    if result.returncode != 0:
         raise SetupTokenError(
             "Keychain에서 토큰을 읽지 못했습니다 (security 종료 코드 %d). Keychain이 잠겨 있는지 확인하세요"
             % result.returncode)
+    return result.stdout.strip()
+
+
+def read_token(account_id):
+    token = find_token(account_id)
+    if token is None:
+        raise SetupTokenError("Keychain에 이 계정의 토큰이 없습니다. account add 로 다시 등록하세요")
+    if not is_token(token):
+        raise SetupTokenError("Keychain에 저장된 값이 토큰 형식이 아닙니다. account add 로 다시 등록하세요")
     return token
+
+
+def restore_token(account_id, previous):
+    """등록이 실패했을 때 Keychain을 저장 전으로 되돌린다. 전에 쓸 수 있는 토큰이 없었으면 항목을 지운다."""
+    if previous is not None and is_token(previous):
+        return store_token(account_id, previous)
+    return _delete_token(account_id).returncode in (0, KEYCHAIN_NOT_FOUND)
+
+
+def _delete_token(account_id):
+    return _run_security(["delete-generic-password", "-s", KEYCHAIN_SERVICE, "-a", account_id])
 
 
 def token_problem(account_id):
@@ -147,7 +167,7 @@ def active_account(index=None):
 def forget(account_id):
     """Keychain의 토큰과, 이 계정이 활성이면 활성 상태까지 지운다."""
     is_active = _active_account_id() == account_id
-    result = _run_security(["delete-generic-password", "-s", KEYCHAIN_SERVICE, "-a", account_id])
+    result = _delete_token(account_id)
     if result.returncode not in (0, KEYCHAIN_NOT_FOUND):
         raise SetupTokenError("Keychain에서 토큰을 지우지 못했습니다 (security 종료 코드 %d)" % result.returncode)
     if is_active:
@@ -190,6 +210,6 @@ def launch_changes(environ):
     if stronger:
         notices.append("setup-token보다 우선하는 인증 변수가 있습니다: %s" % ", ".join(stronger))
     if is_past_expiry(account):
-        notices.append("setup-token %s. 인증 오류가 나면 account add-setup-token 으로 새 토큰을 등록하세요"
+        notices.append("setup-token %s. 인증 오류가 나면 account add 로 새 토큰을 등록하세요"
                        % expiry_text(account))
     return changes, notices

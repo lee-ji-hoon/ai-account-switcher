@@ -17,6 +17,7 @@ from ..agy_provider import (
 )
 from ..logger import log
 from ..setup_token import SetupTokenError, forget
+from ..setup_token_usage import store as store_setup_token_usage
 from .setup_token_cmd import active_setup_token_or_warn, print_setup_token_row
 
 
@@ -210,6 +211,7 @@ def cmd_remove(account_id=None):
         except SetupTokenError as error:
             print(c(Colors.RED, f"  계정을 삭제하지 못했습니다: {error}"))
             return False
+        store_setup_token_usage(account_id, None)
         print(c(Colors.DIM, "  이 Mac의 토큰만 지웠습니다. 발급된 토큰 자체는 만료일까지 유효할 수 있습니다."))
     else:
         # Remove profile file

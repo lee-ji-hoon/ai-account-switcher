@@ -184,7 +184,7 @@ for a in accounts:
     if found:
         print(f'OK: {a[\"id\"]}{mark} token stored, expires {a[\"tokenExpiresOn\"]}')
     else:
-        print(f'FAIL: {a[\"id\"]}{mark} token missing -> run in a terminal: account add-setup-token')
+        print(f'FAIL: {a[\"id\"]}{mark} token missing -> run in a terminal: account add')
 if not accounts:
     print('OK: No setup-token accounts')
 "
