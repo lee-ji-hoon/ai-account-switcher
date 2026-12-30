@@ -22,6 +22,7 @@ from .keychain import (
     set_keychain_credential,
 )
 from .owner import credential_matches_slot
+from .shell_integration import claude_function_problem
 from .storage import (
     get_current_account,
     load_claude_json,
@@ -162,7 +163,8 @@ def _switch_claude(account_id: str) -> SwitchResult:
             return _result(False, "claude", account_id, None, False, str(error))
         return _result(
             True, "claude", account_id, account_id, True,
-            "setup-token 계정 전환 완료; 새 터미널에서 실행하는 claude 부터 적용됩니다",
+            "setup-token 계정 전환 완료; %s"
+            % (claude_function_problem() or "새 터미널에서 실행하는 claude 부터 적용됩니다"),
         )
 
     try:

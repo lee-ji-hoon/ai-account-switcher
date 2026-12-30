@@ -193,6 +193,8 @@ def _exec_claude(args):
 
     environment = launch_environment()
     print()
+    # Python 3.8은 파이프로 연결된 stderr를 모아 두고, exec는 그것을 버린다.
+    sys.stderr.flush()
     os.execvpe(claude_path, [claude_path] + args, environment)
 
 

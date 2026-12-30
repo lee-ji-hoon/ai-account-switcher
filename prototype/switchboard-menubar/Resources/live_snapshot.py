@@ -144,6 +144,7 @@ def claude_provider() -> dict:
     from claude_account_manager.owner import credential_matches_slot
     from claude_account_manager.setup_token import SetupTokenError, active_account
     from claude_account_manager.setup_token_usage import BY_ITSELF, refresh
+    from claude_account_manager.shell_integration import claude_function_problem
     from claude_account_manager.storage import get_current_account, load_index
 
     index = load_index()
@@ -207,7 +208,10 @@ def claude_provider() -> dict:
         })
         if is_current and owner_matches is True and login_is_active:
             active_id = f"claude-{stored['id']}"
-    return _provider("claude", active_id, accounts, "Keychain + Anthropic usage · credential 소유권 검증")
+    note = "Keychain + Anthropic usage · credential 소유권 검증"
+    if active_setup_token:
+        note = claude_function_problem() or note
+    return _provider("claude", active_id, accounts, note)
 
 
 def _codex_label(window: dict) -> str:

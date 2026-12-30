@@ -46,19 +46,29 @@ _FRAGMENT = "\n".join((
     "    manager=$(account_mgr_path) || return 1",
     '    ( unset CLAUDE_CONFIG_DIR; python3 "$manager" "$@" )',
     "}",
-    "if typeset -f claude >/dev/null && ! typeset -f claude | grep -q claude-env; then",
-    '    [ ! -e "$HOME/.claude/accounts/active-setup-token.json" ] ||',
+    # 읽을 수 없는 폴더와 끊어진 링크는 «활성 계정 없음»이 아니다.
+    "account_mgr_is_idle() {",
+    '    local folder="$HOME/.claude/accounts"',
+    '    [ ! -e "$folder/active-setup-token.json" ] && [ ! -L "$folder/active-setup-token.json" ] &&',
+    '        { [ -x "$folder" ] || { [ ! -e "$folder" ] && [ ! -L "$folder" ]; }; }',
+    "}",
+    # claude 함수가 있으면 zsh의 백그라운드 실행에서 $!가 claude를 가리키지 않아, 쓰는 사람에게만 만든다.
+    "if account_mgr_is_idle && ! grep -q '\"setup-token\"' \"$HOME/.claude/accounts/index.json\" 2>/dev/null; then",
+    "    :",
+    "elif typeset -f claude >/dev/null && ! typeset -f claude | grep -q claude-env; then",
+    "    account_mgr_is_idle ||",
     '        echo "account: 이미 있는 claude 함수를 그대로 두어 활성 setup-token 계정이 적용되지 않습니다. account launch 로 실행하세요" >&2',
     "else",
     # 사용자의 alias claude가 먼저 있으면 claude() 정의는 구문 오류가 된다.
     "function claude {",
     '    if [ -z "${SWITCHBOARD_SETUP_TOKEN_MARK-}" ] &&',
-    '        { [ -n "${CLAUDE_CONFIG_DIR-}" ] || [ ! -e "$HOME/.claude/accounts/active-setup-token.json" ]; }; then',
+    '        { [ -n "${CLAUDE_CONFIG_DIR-}" ] || account_mgr_is_idle; }; then',
     '        command claude "$@"',
     "        return",
     "    fi",
     "    (",
     "        set +xv",
+    "        trap - DEBUG",
     "        switchboard_manager=$(account_mgr_path) &&",
     '            switchboard_changes=$(python3 "$switchboard_manager" claude-env 3>&1 >&2) && [ -n "$switchboard_changes" ] || {',
     '            echo "claude: setup-token 계정을 적용하지 못해 실행하지 않았습니다. /login 계정으로 실행하려면 command claude 를 쓰세요" >&2',
@@ -75,6 +85,7 @@ _FRAGMENT = "\n".join((
     "alias account-list='_account_mgr_run list'",
 )) + "\n"
 
+_READS_FRAGMENT = re.compile(rb"^[^#\n]*claude-account-manager/shell\.sh", re.MULTILINE)
 _LEGACY_BLOCK = re.compile(
     rb"^# >>> account-manager >>>(?:\r?\n|$).*?^# <<< account-manager <<<(?:\r?\n|$)",
     re.MULTILINE | re.DOTALL,
@@ -104,6 +115,38 @@ def fragment_path(environ: Optional[Mapping[str, str]] = None) -> Path:
 
 def render_fragment() -> str:
     return _FRAGMENT
+
+
+def _read_or_empty(path: Path) -> bytes:
+    try:
+        return path.read_bytes()
+    except OSError:
+        return b""
+
+
+def claude_function_problem(environ: Optional[Mapping[str, str]] = None) -> Optional[str]:
+    """새 터미널의 claude가 활성 setup-token 계정을 따르지 못하면 할 일과 이유. 따르면 None. 파일은 읽기만 한다."""
+    env = os.environ if environ is None else environ
+    if b"claude-env" not in _read_or_empty(fragment_path(env)):
+        reason = "셸 함수 파일에 claude 함수가 없습니다"
+    elif not any(_READS_FRAGMENT.search(_read_or_empty(path)) for path in _startup_files(env)):
+        reason = "셸 설정 파일에서 셸 함수를 읽는 줄을 찾지 못했습니다"
+    else:
+        return None
+    return "claude 에는 적용되지 않으니 account launch 로 실행하세요 (%s)" % reason
+
+
+def _startup_files(env: Mapping[str, str]) -> Sequence[Path]:
+    """macOS 터미널이 여는 로그인 셸이 읽는 파일."""
+    home = Path(env["HOME"])
+    if os.path.basename(env.get("SHELL", "")) != "bash":
+        folder = Path(env.get("ZDOTDIR") or home)
+        return [folder / name for name in (".zshenv", ".zprofile", ".zshrc", ".zlogin")]
+    # 로그인 bash는 셋 중 처음 있는 파일만 읽고, .bashrc는 그 파일이 부를 때만 읽는다.
+    names = [name for name in (".bash_profile", ".bash_login", ".profile") if (home / name).is_file()][:1]
+    if names and b".bashrc" in _read_or_empty(home / names[0]):
+        names.append(".bashrc")
+    return [home / name for name in names]
 
 
 def _atomic_replace(path: Path, content: bytes, mode: int) -> None:

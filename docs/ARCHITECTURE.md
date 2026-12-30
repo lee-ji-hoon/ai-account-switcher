@@ -141,8 +141,12 @@ sequenceDiagram
 - 토큰만으로는 이메일과 플랜을 알 수 없어, 토큰을 만든 `/login` 계정을 골라 그 정보를 복사합니다. 같은 이메일과 조직을 다시 고르면 토큰과 만료일만 바꿉니다.
 - 전환은 `active-setup-token.json` 만 쓰거나 지웁니다. `.claude.json` 과 Claude Code의 Keychain 항목은 그대로입니다.
 - 셸 함수 `claude` 와 `account launch` 는 활성 계정이 있으면 `CLAUDE_CODE_OAUTH_TOKEN` 을 그 프로세스에만 넣습니다. 함께 넣는 `SWITCHBOARD_SETUP_TOKEN_MARK` (토큰의 SHA-256)로 사용자가 직접 넣은 값과 구분합니다.
-- 토큰을 읽지 못하면 `/login` 계정으로 넘어가지 않고 멈춥니다.
-- `CLAUDE_CONFIG_DIR` 가 있는 세션과, 셸 함수를 거치지 않는 실행(`command claude`, 절대경로, IDE)에는 적용되지 않습니다. 이미 `claude` 라는 셸 함수가 있으면 덮어쓰지 않고, 활성 계정이 있을 때 셸을 열면 알립니다.
+- 셸 함수 `claude` 는 셸을 열 때 등록된 setup-token 계정이 있을 때만 만듭니다. 처음 등록한 뒤에는 새 터미널을 열어야 합니다. 이 함수가 있는 zsh에서는 `claude … &` 뒤의 `$!` 가 함수를 돌리는 하위 셸이라 `kill $!` 로 claude를 끝낼 수 없습니다.
+- 전환할 때 `shell.sh` 에 이 함수가 있는지와 셸 설정 파일이 `shell.sh` 를 읽는지 확인하고, 아니면 `account launch` 로 실행하라고 알립니다. 셸 설정 파일은 고치지 않습니다.
+- 토큰이나 활성 상태를 읽지 못하면 `/login` 계정으로 넘어가지 않고 멈춥니다.
+- `CLAUDE_CONFIG_DIR` 가 있는 세션과, 셸 함수를 거치지 않는 실행(`command claude`, 절대경로, IDE)에는 적용되지 않습니다. 이미 `claude` 라는 셸 함수가 있으면 덮어쓰지 않고, 활성 계정이 있을 때 셸을 열면 알립니다. `account launch` 는 `CLAUDE_CONFIG_DIR` 를 지우고 실행하므로 이런 세션에서도 활성 계정을 씁니다.
+- Claude Code 2.1.358은 자기 Bash에 토큰을 넘기지 않고 `SWITCHBOARD_SETUP_TOKEN_MARK` 만 넘깁니다. 훅과 MCP 서버에 넘기는지는 확인하지 않았습니다. 토큰을 물려받은 프로세스가 셸 함수를 거치지 않고 claude를 부르면 전환한 뒤에도 그 토큰을 쓰므로, 두 변수를 unset 하고 불러야 합니다.
+- 등록하는 동안 토큰 갱신 훅이 겹치면 새 계정이 목록에서 빠지고 Keychain 항목만 남을 수 있습니다. 같은 이름으로 다시 등록하면 그 항목을 덮어쓰고, 그 뒤에는 `account remove` 로 지울 수 있습니다.
 - 갱신하지 않고, `export` 와 `push` 에서 제외합니다.
 - 사용량 API 권한이 없는 토큰이라, 사용량은 `claude -p` 로 짧은 질문을 보내고 함께 오는 `rate_limit_event` 에서 읽습니다. 플러그인 훅이 돌지 않도록 빈 `CLAUDE_CONFIG_DIR` 와 `--safe-mode` 로 실행합니다.
 - 물을 때마다 그 계정의 사용량을 조금 씁니다. 그래서 `list`, `switch` 선택 화면, `check` 는 마지막 확인에서 10분, 메뉴바와 대시보드는 30분이 지났을 때만 다시 묻고 훅에서는 묻지 않습니다. 실패한 결과도 저장해 같은 간격을 지킵니다.

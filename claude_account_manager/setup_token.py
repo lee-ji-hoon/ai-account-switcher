@@ -145,12 +145,17 @@ def deactivate():
 
 
 def _active_account_id():
+    account_id = None
     try:
-        return json.loads(ACTIVE_FILE.read_text())["accountId"]
+        account_id = json.loads(ACTIVE_FILE.read_text())["accountId"]
     except FileNotFoundError:
-        return None
+        if not any(path.is_symlink() and not path.exists() for path in (ACCOUNTS_DIR, ACTIVE_FILE)):
+            return None
     except (OSError, ValueError, KeyError, TypeError):
+        pass
+    if not isinstance(account_id, str):
         raise SetupTokenError("활성 setup-token 상태를 읽을 수 없습니다. account switch 로 계정을 다시 고르세요")
+    return account_id
 
 
 def active_account(index=None):
@@ -165,7 +170,7 @@ def active_account(index=None):
 
 
 def forget(account_id):
-    """Keychain의 토큰과, 이 계정이 활성이면 활성 상태까지 지운다."""
+    """Keychain의 토큰과, 이 계정이 활성이면 활성 상태까지 지운다. 활성이었으면 True."""
     is_active = _active_account_id() == account_id
     result = _delete_token(account_id)
     if result.returncode not in (0, KEYCHAIN_NOT_FOUND):
@@ -175,6 +180,7 @@ def forget(account_id):
             deactivate()
         except OSError:
             raise SetupTokenError("토큰은 지웠지만 활성 상태를 지우지 못했습니다")
+    return is_active
 
 
 def _mark(token):

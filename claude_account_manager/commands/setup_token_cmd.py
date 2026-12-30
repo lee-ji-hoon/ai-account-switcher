@@ -8,6 +8,7 @@ import stat
 import sys
 import warnings
 from datetime import date, datetime, timezone
+from pathlib import Path
 
 from .. import setup_token, setup_token_usage
 from ..account import (
@@ -16,6 +17,7 @@ from ..account import (
 from ..keychain import get_keychain_credential
 from ..owner import credential_matches_identity
 from ..setup_token import SetupTokenError
+from ..shell_integration import claude_function_problem
 from ..storage import get_current_account, load_index, save_index
 from ..ui import c, claude_usage_rows, Colors, make_progress_bar
 
@@ -88,7 +90,7 @@ def _register(name):
     setup_token_usage.store(account["id"], record)
 
     print(c(Colors.GREEN, f"  저장 완료: {account['id']}"))
-    print(c(Colors.DIM, f"  사용하려면: account switch {account['id']}"))
+    print(c(Colors.DIM, f"  사용하려면 새 터미널에서: account switch {account['id']}"))
     print()
     return True
 
@@ -230,8 +232,15 @@ def activate_setup_token(account):
     print(c(Colors.GREEN, f"  계정 전환 완료: {account['name']} [{account.get('plan', '?')}] setup-token"))
     print(c(Colors.DIM, "  " + "─" * 40))
     print(f"  {setup_token.expiry_text(account)}")
-    print(c(Colors.YELLOW, "  새 터미널에서 실행하는 claude 와 account launch 부터 적용됩니다."))
-    print(c(Colors.DIM, "  command claude 나 절대경로로 부르는 함수·스크립트, IDE, CLAUDE_CONFIG_DIR 세션에는 적용되지 않습니다."))
+    problem = claude_function_problem()
+    if problem:
+        print(c(Colors.RED, f"  ⚠ {problem}"))
+        manager = shlex.quote(str(Path(__file__).resolve().parents[2] / "account_manager.py"))
+        print(f"  account 명령이 없으면: python3 {manager} launch")
+    else:
+        print(c(Colors.YELLOW, "  새 터미널에서 실행하는 claude 와 account launch 부터 적용됩니다."))
+    print(c(Colors.DIM, "  적용되지 않는 실행: command claude 나 절대경로로 부르는 함수·스크립트, IDE, CLAUDE_CONFIG_DIR 를 쓰는 세션,"))
+    print(c(Colors.DIM, "  셸 설정 파일에서 나중에 직접 정의한 claude 함수. account launch 는 CLAUDE_CONFIG_DIR 를 지우고 이 계정으로 실행합니다."))
     print()
     return True
 

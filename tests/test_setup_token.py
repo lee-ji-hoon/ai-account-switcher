@@ -11,11 +11,15 @@ import sys
 import tempfile
 import time
 import unittest
+import warnings
 from datetime import date, timedelta
+from getpass import GetPassWarning
 from hashlib import sha256
 from pathlib import Path
+from unittest import mock
 
-from claude_account_manager.setup_token import one_year_after
+from claude_account_manager.commands import setup_token_cmd
+from claude_account_manager.setup_token import SetupTokenError, one_year_after
 from claude_account_manager.shell_integration import render_fragment
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -464,6 +468,14 @@ class RegisterTest(SetupTokenTestCase):
         self.assertIn("setup-token 형식이 아닙니다", screen)
         self.assertEqual({}, self.setup_token_items())
 
+    def test_token_is_not_read_when_the_terminal_would_show_it(self):
+        def visible_input(prompt):
+            warnings.warn("Can not control echo on the terminal.", GetPassWarning)
+            return TOKEN
+
+        with mock.patch("getpass.getpass", visible_input), self.assertRaises(SetupTokenError):
+            setup_token_cmd._ask_token()
+
     def test_failed_save_puts_the_keychain_back(self):
         def unwritable_folder():
             self.accounts.chmod(0o500)
@@ -604,6 +616,48 @@ class SwitchTest(SetupTokenTestCase):
                          json.loads((self.home / ".claude.json").read_text())["oauthAccount"]["emailAddress"])
         self.assertIn("work-access-2", self.keychain()[LOGIN_KEY])
 
+    def test_active_state_that_cannot_be_cleared_keeps_the_login_account(self):
+        self.active_file.mkdir()
+        for command in (("switch", "work"), ("switch-provider", "claude", "work", "--json")):
+            with self.subTest(command[0]):
+                output = self.manager(*command).stdout
+                self.assertNotIn("전환 완료", output)
+                self.assert_login_untouched()
+                self.assertEqual("home", self.index()["activeAccountId"])
+
+    def test_switch_says_when_claude_will_not_follow_it(self):
+        fragment = self.home / ".config" / "claude-account-manager" / "shell.sh"
+        fragment.parent.mkdir(parents=True)
+        reads = '. "${XDG_CONFIG_HOME:-$HOME/.config}/claude-account-manager/shell.sh"\n'
+        old_fragment = "alias account='_account_mgr_run'\n"
+        for shell, startup_files, fragment_text, follows in (
+            ("zsh", {".zshrc": reads}, render_fragment(), True),
+            ("zsh", {".zprofile": reads}, render_fragment(), True),
+            ("bash", {".bash_profile": reads}, render_fragment(), True),
+            ("bash", {".bash_profile": ". ~/.bashrc\n", ".bashrc": reads}, render_fragment(), True),
+            ("bash", {".bashrc": reads}, render_fragment(), False),
+            ("bash", {".bash_profile": "", ".profile": reads}, render_fragment(), False),
+            ("zsh", {".zshrc": "# " + reads}, render_fragment(), False),
+            ("zsh", {".bash_profile": reads}, render_fragment(), False),
+            ("zsh", {".zshrc": reads}, old_fragment, False),
+            ("zsh", {".zshrc": reads}, None, False),
+        ):
+            with self.subTest(shell=shell, startup_files=startup_files, fragment=fragment_text and len(fragment_text)):
+                for name, text in startup_files.items():
+                    (self.home / name).write_text(text)
+                if fragment_text is None:
+                    fragment.unlink()
+                else:
+                    fragment.write_text(fragment_text)
+                for command in (("switch", "setup-token-max"),
+                                ("switch-provider", "claude", "setup-token-max", "--json")):
+                    output = self.manager(*command, env={"SHELL": "/bin/" + shell}).stdout
+                    self.assertIn("전환 완료", output)
+                    self.assertEqual(follows, "claude 에는 적용되지 않" not in output, output)
+                for name, text in startup_files.items():
+                    self.assertEqual(text, (self.home / name).read_text())
+                    (self.home / name).unlink()
+
     def test_account_whose_token_cannot_be_read_is_not_activated(self):
         for reason, env in (("잠긴 Keychain", {"FAKE_KEYCHAIN_LOCKED": "1"}), ("없는 토큰", {})):
             if not env:
@@ -630,9 +684,86 @@ class SwitchTest(SetupTokenTestCase):
         self.assertFalse(self.active_file.exists())
 
 
+class UntrustedActiveStateTest(SetupTokenTestCase):
+    """활성 상태를 믿을 수 없으면 /login 계정으로 실행하지 않는다."""
+
+    def null_account(self):
+        self.active_file.write_text('{"accountId": null}')
+
+    def dangling_link(self):
+        self.active_file.symlink_to(self.home / "missing.json")
+
+    def unreadable_folder(self):
+        self.accounts.chmod(0)
+        self.addCleanup(self.accounts.chmod, 0o700)
+
+    def dangling_folder(self):
+        shutil.rmtree(str(self.accounts))
+        self.accounts.symlink_to(self.home / "unmounted")
+
+    def test_claude_is_not_started(self):
+        for damage in (self.null_account, self.dangling_link, self.unreadable_folder, self.dangling_folder):
+            self.setUp()
+            damage()
+            for shell in SHELLS:
+                with self.subTest(damage=damage.__name__, start=shell):
+                    completed = self.shell(shell, '. "$HOME/shell.sh"\nclaude "$@"\n')
+                    self.assertIsNone(self.launched())
+                    self.assertNotEqual(0, completed.returncode)
+                    self.assertIn("command claude", completed.stderr)
+            with self.subTest(damage=damage.__name__, start="launcher"):
+                completed = self.launcher()
+                self.assertIsNone(self.launched())
+                self.assertNotEqual(0, completed.returncode)
+
+    def test_linked_accounts_folder_is_not_mistaken_for_a_broken_one(self):
+        self.accounts.rename(self.home / "elsewhere")
+        self.accounts.symlink_to(self.home / "elsewhere")
+        for shell in SHELLS:
+            with self.subTest(start=shell):
+                completed = self.shell(shell, '. "$HOME/shell.sh"\nclaude "$@"\n')
+                self.assertIsNotNone(self.launched(), completed.stderr)
+        with self.subTest(start="launcher"):
+            completed = self.launcher()
+            self.assertIsNotNone(self.launched(), completed.stderr)
+
+    def launcher(self):
+        return subprocess.run(
+            [sys.executable, str(REPO_ROOT / "bin" / "claude-launch"), "-c"], env=self.environment,
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+
+
 @unittest.skipUnless(SHELLS, "zsh와 bash가 없음")
 class ShellFunctionTest(SetupTokenTestCase):
     SOURCE = '. "$HOME/shell.sh"\n'
+
+    def test_claude_function_exists_only_when_a_setup_token_account_is_registered(self):
+        registered = self.index()["accounts"]
+        for shell in SHELLS:
+            for entries, kind in ((registered[:2], "none"), (registered, "function")):
+                with self.subTest(shell=shell, accounts=len(entries)):
+                    self.write_index(entries)
+                    completed = self.shell(shell, self.SOURCE + (
+                        'if typeset -f claude >/dev/null; then echo function; else echo none; fi\n'))
+                    self.assertEqual((kind + "\n", ""), (completed.stdout, completed.stderr))
+
+    def test_mark_without_a_token_from_a_parent_claude_is_harmless(self):
+        inherited = {MARK_ENV: sha256(TOKEN.encode()).hexdigest()}
+        for shell in SHELLS:
+            for active, token in ((False, None), (True, TOKEN)):
+                with self.subTest(shell=shell, active=active):
+                    if active:
+                        self.activate()
+                    self.shell(shell, self.SOURCE + 'claude "$@"\n', inherited)
+                    argv, environment = self.launched()
+                    self.assertEqual((ARGUMENTS, token), (argv, environment.get(TOKEN_ENV)))
+                    self.assertEqual(active, MARK_ENV in environment)
+                    self.assertEqual((ARGUMENTS, None), (
+                        self.direct_launch(shell, inherited)[0], self.launched_token(shell, inherited)))
+            self.active_file.unlink()
+
+    def launched_token(self, shell, env):
+        return self.direct_launch(shell, env)[1].get(TOKEN_ENV)
 
     def direct_launch(self, shell, env=None):
         self.shell(shell, 'command claude "$@"\n', env)
@@ -670,6 +801,16 @@ class ShellFunctionTest(SetupTokenTestCase):
                     'set -xv\nclaude "$@"\nset +xv\n'
                     'echo "after:${CLAUDE_CODE_OAUTH_TOKEN-unset}:${SWITCHBOARD_SETUP_TOKEN_MARK-unset}"\n'))
                 self.assertIn("after:unset:unset", completed.stdout)
+                self.assertEqual(TOKEN, self.launched()[1][TOKEN_ENV])
+
+    def test_token_stays_out_of_a_debug_trap(self):
+        self.activate()
+        traps = {"zsh": "trap 'print -r -- \"$ZSH_DEBUG_CMD\"' DEBUG\n",
+                 "bash": "set -T\ntrap 'printf \"%s\\n\" \"$BASH_COMMAND\"' DEBUG\n"}
+        for shell in SHELLS:
+            with self.subTest(shell=shell):
+                completed = self.shell(shell, self.SOURCE + traps[shell] + 'claude "$@"\necho after\n')
+                self.assertIn("echo after", completed.stdout)
                 self.assertEqual(TOKEN, self.launched()[1][TOKEN_ENV])
 
     def test_aliases_that_start_claude_receive_the_token(self):
@@ -829,6 +970,13 @@ class LauncherTest(SetupTokenTestCase):
         self.assertEqual(7, completed.returncode)
         self.assertEqual(["-c", "한글 인자"], argv)
         self.assertEqual(TOKEN, environment[TOKEN_ENV])
+
+    def test_launcher_says_when_the_token_is_past_its_expiry(self):
+        self.activate()
+        self.write_index([dict(acc, **({"tokenExpiresOn": "2026-01-01"} if acc["id"] == "setup-token-max" else {}))
+                          for acc in self.index()["accounts"]])
+        self.assertIn("2026-01-01 만료", self.launch().stderr)
+        self.assertEqual(TOKEN, self.launched()[1][TOKEN_ENV])
 
     def test_launcher_stops_when_the_token_cannot_be_read(self):
         self.activate()
@@ -1111,6 +1259,7 @@ class OtherCommandsTest(SetupTokenTestCase):
         with open(str(self.home / "yes")) as answer:
             removed = self.manager("remove", "setup-token-max", stdin=answer)
         self.assertIn("max (setup-token)", removed.stdout)
+        self.assertIn("/login 계정을 씁니다", removed.stdout)
         self.assertIsNone(self.entry("setup-token-max"))
         self.assertNotIn(SERVICE + "|setup-token-max", self.keychain())
         self.assertFalse(self.active_file.exists())
@@ -1161,6 +1310,7 @@ class OtherCommandsTest(SetupTokenTestCase):
         snapshot = json.loads(completed.stdout)
         account = next(acc for acc in snapshot["accounts"] if acc["name"] == "max")
         self.assertEqual(account["id"], snapshot["activeAccountID"])
+        self.assertIn("claude 에는 적용되지 않", snapshot["note"])
         self.assertEqual(("ready", True, []), (account["health"], account["switchable"], account["usage"]))
 
 

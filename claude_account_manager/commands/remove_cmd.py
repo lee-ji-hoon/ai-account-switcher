@@ -207,12 +207,14 @@ def cmd_remove(account_id=None):
 
     if is_setup_token_account(account):
         try:
-            forget(account_id)
+            was_active = forget(account_id)
         except SetupTokenError as error:
             print(c(Colors.RED, f"  계정을 삭제하지 못했습니다: {error}"))
             return False
         store_setup_token_usage(account_id, None)
         print(c(Colors.DIM, "  이 Mac의 토큰만 지웠습니다. 발급된 토큰 자체는 만료일까지 유효할 수 있습니다."))
+        if was_active:
+            print(c(Colors.YELLOW, "  쓰고 있던 계정이라 새로 실행하는 claude 부터 /login 계정을 씁니다."))
     else:
         # Remove profile file
         profile_path = ACCOUNTS_DIR / account["profileFile"]
