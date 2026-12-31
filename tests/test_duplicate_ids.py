@@ -180,7 +180,131 @@ class DuplicateIdTest(harness.SetupTokenTestCase):
         self.assert_login_untouched()
 
 
+    def test_launch_number_starts_the_account_shown_even_if_its_name_is_an_id(self):
+        entries = self.index()["accounts"]
+        entries[0]["name"] = "work"
+        self.write_index(entries)
+        completed = self.run_with_input("1\n", "launch")
+        self.assertTrue((self.home / "claude-calls").exists(), completed.stdout)
+
+    @contextlib.contextmanager
+    def security_that_stops_at_delete(self, after_deleting):
+        real = self.home / "bin" / "security"
+        fast = real.with_name("security-fast")
+        real.rename(fast)
+        delete = '"$HOME/bin/security-fast" "$@"; ' if after_deleting else ""
+        real.write_text('#!/bin/sh\ncase "$1" in delete*) %s: > "$HOME/deleting"; exec sleep 30;; esac\n'
+                        'exec "$HOME/bin/security-fast" "$@"\n' % delete)
+        real.chmod(0o755)
+        try:
+            yield
+        finally:
+            fast.replace(real)
+            (self.home / "deleting").unlink()
+
+    def start_remove_and_stop_it(self, account_id, signal_number):
+        import os, subprocess, sys, time
+        process = subprocess.Popen(
+            [sys.executable, str(harness.MANAGER), "remove", account_id], env=self.environment, cwd=str(self.home),
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+            start_new_session=True)
+        process.stdin.write("y\n")
+        process.stdin.flush()
+        deadline = time.monotonic() + 30
+        while not (self.home / "deleting").exists():
+            self.assertIsNone(process.poll())
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.02)
+        os.killpg(process.pid, signal_number)
+        process.communicate(timeout=30)
+
+    def test_interrupted_remove_can_be_run_again(self):
+        import signal
+        original, keychain = self.index(), self.keychain()
+        for signal_number in (signal.SIGKILL, signal.SIGINT):
+            for after_deleting in (False, True):
+                with self.subTest(signal=signal_number, after_deleting=after_deleting):
+                    (self.accounts / "index.json").write_text(json.dumps(original))
+                    self.write_keychain(keychain)
+                    with self.security_that_stops_at_delete(after_deleting):
+                        self.start_remove_and_stop_it("setup-token-max", signal_number)
+                    self.assertIsNotNone(self.entry("setup-token-max"))
+                    self.run_with_input("y\n", "remove", "setup-token-max")
+                    self.assertEqual([], self.holders("setup-token-max"))
+                    self.assertNotIn(harness.SERVICE + "|setup-token-max", self.keychain())
+
+    def test_remove_finishes_when_files_or_token_are_already_gone(self):
+        (self.accounts / "credential_work.json").unlink()
+        (self.accounts / "profile_work.json").unlink()
+        self.write_keychain({k: v for k, v in self.keychain().items() if k != harness.SERVICE + "|setup-token-max"})
+        for account_id in ("work", "setup-token-max"):
+            self.run_with_input("y\n", "remove", account_id)
+            self.assertEqual([], self.holders(account_id))
+
+    def keep_team_only_in_profile(self):
+        path = self.accounts / "profile_home.json"
+        profile = json.loads(path.read_text())
+        profile.update(organizationUuid="org-team", organizationName="Team")
+        path.write_text(json.dumps(profile))
+        return self.saved_token("home")
+
+    def test_personal_login_does_not_take_an_old_entry_whose_profile_is_a_team(self):
+        saved_token = self.keep_team_only_in_profile()
+        self.login_as("home@example.test", "personal", **PERSONAL_ORG)
+        for register in (lambda: self.manager("auto-add"),
+                         lambda: self.add([("어떻게 등록할까요", "1"), ("번호를 입력", "1")])):
+            register()
+            self.assertIsNone(self.holders("home")[0].get("organizationUuid"))
+            self.assertEqual(saved_token, self.saved_token("home"))
+            self.assertEqual("personal-access", self.saved_token("home_2"))
+
+    def test_team_login_fills_an_old_entry_whose_profile_is_that_team(self):
+        self.keep_team_only_in_profile()
+        self.login_as("home@example.test", "team", organizationUuid="org-team", organizationName="Team")
+        self.add([("어떻게 등록할까요", "1"), ("번호를 입력", "1")])
+        self.assertEqual("org-team", self.holders("home")[0].get("organizationUuid"))
+        self.assertEqual("team-access", self.saved_token("home"))
+
+    def test_new_token_for_an_old_entry_lifts_its_refresh_block(self):
+        entries = self.index()["accounts"]
+        entries[0]["refreshSoftBlock"] = {"reason": "old", "at": "2099-01-01T00:00:00"}
+        self.write_index(entries)
+        self.login_as("home@example.test", "home", **PERSONAL_ORG)
+        self.manager("auto-add")
+        self.assertNotIn("refreshSoftBlock", self.holders("home")[0])
+
+    def test_import_and_pull_say_when_the_offered_token_was_not_used(self):
+        profile = dict(emailAddress="work@example.test", displayName="work", **PERSONAL_ORG)
+        credential = harness._login_credential("stale")
+        bundle = self.home / "bundle.json"
+        bundle.write_text(json.dumps({"type": "claude_account_sync", "accounts": [{
+            "id": "work", "email": "work@example.test", "organizationUuid": "org-personal",
+            "organizationName": "home's Organization", "profile": profile, "credential": credential}]}))
+        original = self.index()
+        for command in (("import", json.dumps({"profile": profile, "credential": credential})), ("pull", str(bundle))):
+            with self.subTest(command[0]):
+                (self.accounts / "index.json").write_text(json.dumps(original))
+                self.assertIn("가져온 토큰은 쓰지 않았습니다", self.manager(*command).stdout)
+
+
 class BusyLockTest(unittest.TestCase):
+    def test_waits_again_after_a_save_that_got_the_lock(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            index_file = Path(temporary) / "index.json"
+            with mock.patch.object(storage, "ACCOUNTS_DIR", Path(temporary)), \
+                 mock.patch.object(storage, "INDEX_FILE", index_file), \
+                 mock.patch.object(storage, "INDEX_LOCK_TIMEOUT", 0.2), \
+                 mock.patch.object(storage, "_has_given_up", True), \
+                 open(str(index_file.with_name("index.lock")), "a") as lock:
+                with storage.update_index():
+                    pass
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                with mock.patch.object(storage.time, "sleep") as sleep, \
+                     self.assertRaises(storage.IndexBusyError):
+                    with storage.update_index():
+                        pass
+        sleep.assert_called()
+
     def test_second_save_after_giving_up_does_not_wait(self):
         with tempfile.TemporaryDirectory() as temporary:
             index_file = Path(temporary) / "index.json"

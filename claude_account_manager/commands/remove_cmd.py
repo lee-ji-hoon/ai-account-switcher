@@ -7,7 +7,7 @@ import sys
 
 from ..config import ACCOUNTS_DIR
 from ..ui import c, Colors
-from ..storage import is_same_entry, load_index, save_index, update_index, get_current_account
+from ..storage import is_same_entry, load_index, update_index, get_current_account
 from ..account import is_same_account, is_setup_token_account, _is_real_org
 from ..auto_switch import forget as forget_auto_switch_settings
 from ..codex_provider import (
@@ -204,29 +204,21 @@ def cmd_remove(account_id=None):
     log("WARN", f"[{account_id}] 계정 삭제 실행 ({account.get('email','?')} @ {account.get('organizationName','-')}, "
                 f"credential={'있음' if cred_exists else '없음'}, actor={_remove_actor()})")
 
-    # 목록을 먼저 저장해, 저장하지 못하면 파일과 토큰을 그대로 둔다.
+    # 목록을 마지막에 저장해, 도중에 끝나도 다시 remove 할 수 있게 한다.
     with update_index() as latest:
         position = next((i for i, acc in enumerate(latest["accounts"]) if is_same_entry(acc, account)), None)
         if position is None:
             print(c(Colors.RED, "  그 사이 계정 목록이 바뀌어 삭제하지 않았습니다. 다시 실행하세요."))
             return False
-        removed = latest["accounts"].pop(position)
-        active_id = latest["activeAccountId"]
+        removed = latest["accounts"][position]
         # 같은 ID 의 다른 항목은 파일과 토큰을 함께 쓴다.
-        is_shared = any(acc["id"] == account_id for acc in latest["accounts"])
-        if active_id == account_id and not is_shared:
-            latest["activeAccountId"] = next(
-                (acc["id"] for acc in latest["accounts"] if not is_setup_token_account(acc)), None)
-        save_index(latest)
+        is_shared = sum(acc["id"] == account_id for acc in latest["accounts"]) > 1
 
         if not is_shared:
             if is_setup_token_account(removed):
                 try:
                     was_active = forget(account_id)
                 except SetupTokenError as error:
-                    latest["accounts"].insert(position, removed)
-                    latest["activeAccountId"] = active_id
-                    save_index(latest)
                     print(c(Colors.RED, f"  계정을 삭제하지 못했습니다: {error}"))
                     return False
                 store_setup_token_usage(account_id, None)
@@ -238,6 +230,11 @@ def cmd_remove(account_id=None):
                     path = ACCOUNTS_DIR / removed[key]
                     if path.exists():
                         path.unlink()
+
+        latest["accounts"].pop(position)
+        if latest["activeAccountId"] == account_id and not is_shared:
+            latest["activeAccountId"] = next(
+                (acc["id"] for acc in latest["accounts"] if not is_setup_token_account(acc)), None)
     if not is_shared:
         forget_auto_switch_settings(account_id)
 

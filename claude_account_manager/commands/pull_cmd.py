@@ -10,6 +10,7 @@ import json
 from datetime import datetime
 from pathlib import Path
 
+from ..config import ACCOUNTS_DIR
 from ..ui import c, Colors
 from ..account import is_account_duplicate, register_account, _is_real_org
 from ..telegram import load_telegram_config, get_chat, get_file_info, download_file
@@ -170,6 +171,8 @@ def _process_sync_bundle(bundle):
             imported += 1
             org_suffix = f" @{org_name}" if _is_real_org(org_name) else ""
             print(f"  {c(Colors.GREEN, '✓')} {name} ({email}{org_suffix}) [{plan}]")
+            if json.loads((ACCOUNTS_DIR / saved["credentialFile"]).read_text()) != credential:
+                print(c(Colors.YELLOW, "    저장돼 있던 토큰을 그대로 두고 가져온 토큰은 쓰지 않았습니다."))
 
         except Exception as e:
             failed += 1

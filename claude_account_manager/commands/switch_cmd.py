@@ -117,12 +117,16 @@ def _find_account(index, wanted):
     return None
 
 
-def cmd_switch(account_id=None):
-    """다른 계정으로 전환. 인자는 ID, 번호, 이름이고 없으면 대화형으로 고른다."""
+def cmd_switch(account_id=None, is_chosen_id=False):
+    """다른 계정으로 전환. 인자는 ID, 번호, 이름이고 없으면 대화형으로 고른다.
+
+    Args:
+        is_chosen_id: account_id 가 호출자가 이미 고른 계정의 ID 라 번호·이름으로 해석하지 않는다.
+    """
     index = load_index()
     before = copy.deepcopy(index)
 
-    if account_id is not None:
+    if account_id is not None and not is_chosen_id:
         found = _find_account(index, account_id)
         if found is None:
             return False
@@ -133,7 +137,7 @@ def cmd_switch(account_id=None):
             return _switch_to_agy(acc)
         account_id = acc["id"]
 
-    elif not index["accounts"]:
+    elif account_id is None and not index["accounts"]:
         print("등록된 계정이 없습니다.")
         print("/account add [이름] 으로 먼저 계정을 등록하세요.")
         return False

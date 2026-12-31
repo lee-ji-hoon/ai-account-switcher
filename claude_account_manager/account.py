@@ -150,11 +150,22 @@ def is_account_duplicate(email, org_uuid=None):
     return False
 
 
+def stored_org_uuid(account):
+    """저장 항목의 조직 UUID. 항목에 없으면 그 항목의 profile 파일에서 읽고, 둘 다 없으면 None."""
+    if account.get("organizationUuid"):
+        return account["organizationUuid"]
+    try:
+        profile = json.loads((ACCOUNTS_DIR / account["profileFile"]).read_text())
+        return profile.get("organizationUuid") or None
+    except (KeyError, OSError, ValueError, AttributeError):
+        return None
+
+
 def _is_owner(account, entry):
     """account 가 entry 와 같은 계정의 항목인지. 확실하지 않으면 False."""
     if account.get("email") != entry["email"]:
         return False
-    stored_org, new_org = account.get("organizationUuid"), entry.get("organizationUuid")
+    stored_org, new_org = stored_org_uuid(account), entry.get("organizationUuid")
     if stored_org or not new_org:
         return stored_org == new_org
     # 조직 정보 없이 저장한 옛 항목. 팀 조직은 이름까지 같아야 같은 계정이다.
@@ -193,16 +204,24 @@ def register_account(entry, profile, credential, make_active=False, keep_name=Fa
 
         _write_private(ACCOUNTS_DIR / saved["profileFile"], profile)
         credential_path = ACCOUNTS_DIR / saved["credentialFile"]
-        if credential is not None and not (existing and keep_credential and credential_path.exists()):
+        is_new_token = credential is not None and not (existing and keep_credential and credential_path.exists())
+        if is_new_token:
             _write_private(credential_path, credential)
 
         if existing:
             existing.update(saved)
+            if is_new_token:
+                lift_refresh_block(existing)
         else:
             index["accounts"].append(saved)
         if make_active:
             index["activeAccountId"] = account_id
     return saved
+
+
+def lift_refresh_block(account):
+    for key in ("refreshBlocked", "refreshBlockedAt", "refreshSoftBlock"):
+        account.pop(key, None)
 
 
 def _write_private(path, data):

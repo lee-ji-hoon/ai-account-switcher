@@ -10,7 +10,7 @@ from ..config import ACCOUNTS_DIR
 from ..ui import c, Colors
 from ..storage import IndexBusyError, is_same_entry, load_index, update_index, get_current_account
 from ..keychain import get_keychain_credential
-from ..account import detect_plan_from_credential, generate_account_name, generate_account_id, is_account_duplicate, get_org_info, register_account, _is_real_org
+from ..account import detect_plan_from_credential, generate_account_name, generate_account_id, is_account_duplicate, get_org_info, lift_refresh_block, register_account, stored_org_uuid, _is_real_org
 from ..owner import credential_matches_identity, credential_matches_slot
 from ..token import is_credential_valid
 from .setup_token_cmd import TOKEN_PREFIX, register_setup_token
@@ -128,7 +128,7 @@ def cmd_add(name=None):
     for acc in index["accounts"]:
         if acc["email"] != email:
             continue
-        stored_org = acc.get("organizationUuid")
+        stored_org = stored_org_uuid(acc)
         if stored_org and org_uuid and stored_org != org_uuid:
             continue
         if stored_org and not org_uuid:
@@ -186,9 +186,7 @@ def cmd_add(name=None):
 
                     # Plan도 자동 감지해서 갱신 + soft-block 해제
                     saved["plan"] = detected_plan
-                    saved.pop("refreshBlocked", None)
-                    saved.pop("refreshBlockedAt", None)
-                    saved.pop("refreshSoftBlock", None)
+                    lift_refresh_block(saved)
 
                 print()
                 print(c(Colors.GREEN, f"  토큰 갱신 완료: {acc['id']}"))

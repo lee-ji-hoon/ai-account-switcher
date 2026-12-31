@@ -78,7 +78,7 @@ def save_index(data):
 def update_index():
     """잠금 안에서 최신 목록을 읽어 넘기고, 본문이 바꿨으면 저장한다.
 
-    본문에서는 네트워크나 사용자 입력을 기다리지 않는다. 한 번 잠금을 못 얻은 프로세스는 다시 기다리지 않는다.
+    본문에서는 네트워크나 사용자 입력을 기다리지 않는다. 잠금을 못 얻은 뒤로는 다시 얻을 때까지 기다리지 않는다.
     """
     global _has_given_up
     ensure_accounts_dir()
@@ -93,6 +93,7 @@ def update_index():
                     _has_given_up = True
                     raise IndexBusyError("다른 작업이 계정 목록을 잠그고 있어 저장하지 못했습니다. 잠시 후 다시 실행하세요")
                 time.sleep(0.05)
+        _has_given_up = False
         index = load_index()
         before = json.dumps(index, sort_keys=True)
         yield index

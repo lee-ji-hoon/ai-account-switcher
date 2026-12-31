@@ -121,7 +121,7 @@ def cmd_launch(extra_args=None):
             if 0 <= idx < len(index["accounts"]):
                 from .switch_cmd import cmd_switch
                 acc_id = index["accounts"][idx]["id"]
-                if cmd_switch(acc_id):
+                if cmd_switch(acc_id, is_chosen_id=True):
                     _exec_claude(args)
             else:
                 print(f"  잘못된 번호: {choice}")

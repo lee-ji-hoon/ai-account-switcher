@@ -7,6 +7,7 @@ from datetime import datetime
 
 from pathlib import Path
 
+from ..config import ACCOUNTS_DIR
 from ..ui import c, Colors
 from ..storage import load_claude_json
 from ..account import detect_plan_from_credential, is_account_duplicate, generate_account_id, get_org_info, register_account, _is_real_org
@@ -288,6 +289,8 @@ def _register_account(profile, credential):
         print(c(Colors.RED, f"  이미 등록된 계정입니다: {email}"))
         return False
     account_id, name = saved["id"], saved["name"]
+    if json.loads((ACCOUNTS_DIR / saved["credentialFile"]).read_text()) != credential:
+        print(c(Colors.YELLOW, "  저장돼 있던 토큰을 그대로 두고 가져온 토큰은 쓰지 않았습니다."))
 
     # 성공 메시지
     print()
