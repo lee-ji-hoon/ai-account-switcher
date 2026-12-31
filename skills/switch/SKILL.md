@@ -1,6 +1,6 @@
 ---
 description: Switch to a different account. Triggered by "switch account", "change account", "swap account".
-argument-hint: [account ID]
+argument-hint: [number | name | ID]
 allowed-tools: [Bash, AskUserQuestion]
 ---
 
@@ -15,7 +15,7 @@ Switches to a different Claude account.
 python3 "${CLAUDE_PLUGIN_ROOT}/account_manager.py" list
 ```
 
-2. If no account ID is provided as an argument:
+2. If no account is provided as an argument:
    - Use AskUserQuestion to ask the user to select an account to switch to
    - Display each account's name, Plan, email, and Organization
 
@@ -30,6 +30,8 @@ python3 "${CLAUDE_PLUGIN_ROOT}/account_manager.py" switch $ARGUMENTS
 
 ## Notes
 
+- The argument can be the number shown by `list`, the account name, or the account ID. An exact ID wins over a number, and a number wins over a name
+- A name shared by several accounts, or one account's name that is another account's ID, switches nothing and prints the candidates
 - After switching, Claude Code must be restarted for changes to take effect
 - OAuth token is automatically replaced
 - Different Team accounts with the same email can be switched individually

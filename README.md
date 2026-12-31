@@ -108,7 +108,7 @@ After installation, your current account is automatically registered on session 
 |---------|-------------|
 | `/account:list` | List accounts + real-time usage |
 | `/account:add [name]` | Save current account (register a setup-token with `account add` in a terminal) |
-| `/account:switch [id]` | Switch account |
+| `/account:switch [number\|name]` | Switch account (the ID works too) |
 | `/account:remove [id]` | Delete account |
 | `/account:check` | Check token status |
 | `/account:set-plan [id] [plan]` | Set Plan manually |
@@ -174,6 +174,7 @@ After installation, you can use it directly from the terminal:
 account              # Help
 account list         # List accounts
 account switch       # Interactive switch
+account switch 2     # By the number shown in the list, or by name
 account auto         # Automatic switching: settings and status
 account-list         # Shortcut alias
 account-switch       # Shortcut alias
@@ -185,7 +186,7 @@ Register a token created by `claude setup-token` from a terminal. The token is t
 
 ```bash
 account add          # Claude → register with setup-token
-account switch       # Choose the registered account
+account switch 3     # The registered account, by its list number or name
 claude               # In a new terminal, runs with that token
 ```
 

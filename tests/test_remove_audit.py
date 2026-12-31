@@ -8,6 +8,7 @@ remove_cmd는 삭제 전 y/n 확인을 거치지만 누가/언제/어떤 경로�
 
 실행: python3 -m unittest discover -s tests
 """
+import contextlib
 import io
 import json
 import sys
@@ -43,7 +44,7 @@ class TestRemoveAudit(unittest.TestCase):
         logged = []
         with mock.patch.object(remove_cmd, "ACCOUNTS_DIR", accounts_dir), \
              mock.patch.object(remove_cmd, "load_index", return_value=index), \
-             mock.patch.object(remove_cmd, "save_index"), \
+             mock.patch.object(remove_cmd, "update_index", return_value=contextlib.nullcontext(index)), \
              mock.patch.object(remove_cmd, "log", side_effect=lambda lvl, msg: logged.append((lvl, msg))), \
              mock.patch("builtins.input", return_value="y"), \
              mock.patch("sys.stdout", new=io.StringIO()):
@@ -80,7 +81,7 @@ class TestRemoveAudit(unittest.TestCase):
             (accounts_dir / acc["credentialFile"]).write_text("{}")
             with mock.patch.object(remove_cmd, "ACCOUNTS_DIR", accounts_dir), \
                  mock.patch.object(remove_cmd, "load_index", return_value=index), \
-                 mock.patch.object(remove_cmd, "save_index"), \
+                 mock.patch.object(remove_cmd, "update_index", return_value=contextlib.nullcontext(index)), \
                  mock.patch.object(remove_cmd, "log", side_effect=lambda lvl, msg: logged.append((lvl, msg))), \
                  mock.patch("builtins.input", return_value="n"), \
                  mock.patch("sys.stdout", new=io.StringIO()):

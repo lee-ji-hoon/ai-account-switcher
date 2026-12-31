@@ -1,6 +1,7 @@
 """
 cmd_switch: Switch between accounts
 """
+import copy
 import json
 import os
 from concurrent.futures import ThreadPoolExecutor
@@ -8,7 +9,10 @@ from datetime import datetime, timedelta, timezone
 
 from ..config import ACCOUNTS_DIR
 from ..ui import c, Colors, make_progress_bar, format_time_remaining, claude_usage_rows
-from ..storage import load_index, save_index, load_claude_json, set_oauth_account, get_current_account
+from ..storage import (
+    IndexBusyError, load_index, save_account_changes, update_index, load_claude_json, set_oauth_account,
+    get_current_account,
+)
 from ..keychain import get_keychain_credential, read_keychain_item, set_keychain_login
 from ..token import RefreshError, TokenStatus, classify_refresh_error, is_credential_valid, refresh_stored_credential
 from ..logger import log
@@ -39,11 +43,101 @@ def _cleanup_old_backups(backup_dir, prefix, keep=5):
             pass
 
 
-def cmd_switch(account_id=None):
-    """다른 계정으로 전환 (대화형 선택 지원)"""
-    index = load_index()
+def _switch_to_codex(codex_acc):
+    ok, result = switch_codex_account(codex_acc)
+    plan = codex_acc.get("plan", "?")
+    plan_colors = {"Pro": Colors.CYAN, "Plus": Colors.CYAN, "Free": Colors.DIM}
+    plan_badge = c(plan_colors.get(plan, Colors.DIM), f"[{plan}]")
+    print()
+    if ok:
+        print(c(Colors.GREEN, f"  계정 전환 완료: {codex_acc['name']} {plan_badge}"))
+        print(c(Colors.DIM, "  " + "─" * 40))
+        print(c(Colors.YELLOW, "  Codex를 재시작해야 변경사항이 적용됩니다."))
+    else:
+        print(c(Colors.RED, f"  전환 실패: {result}"))
+    print()
+    return ok
 
-    if not index["accounts"]:
+
+def _switch_to_agy(agy_acc):
+    ok, result = switch_agy_account(agy_acc)
+    print()
+    if ok:
+        print(c(Colors.GREEN, f"  계정 전환 완료: {agy_acc['name']} {c(Colors.CYAN, '[AGY]')}"))
+        print(c(Colors.DIM, "  " + "─" * 40))
+        print(c(Colors.YELLOW, "  새 AGY 세션에서 변경사항이 적용됩니다."))
+    else:
+        print(c(Colors.RED, f"  전환 실패: {result}"))
+    print()
+    return ok
+
+
+def _numbered_accounts(index):
+    """(종류, 계정, 이름들)을 account list 와 switch 메뉴의 번호 순서대로 돌려준다."""
+    entries = [("claude", acc, {acc["name"]}) for acc in index["accounts"]]
+    if is_codex_available():
+        for acc in load_codex_index().get("accounts", []):
+            auth_data = read_codex_auth(CODEX_ACCOUNTS_DIR / f"auth_{acc['id']}.json")
+            shown = get_codex_auth_info(auth_data).get("name") if auth_data else None
+            entries.append(("codex", acc, {acc.get("name"), shown or acc.get("name", acc["id"])}))
+    if is_agy_available():
+        for acc in load_agy_index().get("accounts", []):
+            entries.append(("agy", acc, {acc.get("name", acc["id"])}))
+    return entries
+
+
+def _find_account(index, wanted):
+    """ID, 번호, 이름 순서로 찾아 (종류, 계정)을 돌려준다. 하나로 정할 수 없으면 알리고 None."""
+    entries = _numbered_accounts(index)
+    # 같은 ID 가 여러 종류에 있으면 Claude, AGY, Codex 순이다.
+    by_id = next(((kind, acc) for kind in ("claude", "agy", "codex")
+                  for entry_kind, acc, _ in entries if entry_kind == kind and acc.get("id") == wanted), None)
+
+    numbered = list(enumerate(entries, 1))
+    if wanted.isdigit():
+        if by_id:
+            return by_id
+        matches = [item for item in numbered if str(item[0]) == wanted]
+    else:
+        matches = [item for item in numbered if wanted in item[1][2]]
+        if by_id:
+            if all(acc.get("id") == wanted for _, (_, acc, _) in matches):
+                return by_id
+            matches = [item for item in numbered if item in matches or item[1][1] is by_id[1]]
+    if len(matches) == 1:
+        return matches[0][1][:2]
+
+    if matches:
+        print(f"{wanted} 에 해당하는 계정이 여럿입니다. 번호로 전환하세요.")
+    else:
+        print(f"계정을 찾을 수 없습니다: {wanted}")
+        print("\n등록된 계정:")
+    for number, (_, acc, _) in matches or numbered:
+        print(f"   [{number}] {acc.get('name', acc['id'])} ({acc['id']})")
+    return None
+
+
+def cmd_switch(account_id=None, is_chosen_id=False):
+    """다른 계정으로 전환. 인자는 ID, 번호, 이름이고 없으면 대화형으로 고른다.
+
+    Args:
+        is_chosen_id: account_id 가 호출자가 이미 고른 계정의 ID 라 번호·이름으로 해석하지 않는다.
+    """
+    index = load_index()
+    before = copy.deepcopy(index)
+
+    if account_id is not None and not is_chosen_id:
+        found = _find_account(index, account_id)
+        if found is None:
+            return False
+        kind, acc = found
+        if kind == "codex":
+            return _switch_to_codex(acc)
+        if kind == "agy":
+            return _switch_to_agy(acc)
+        account_id = acc["id"]
+
+    elif account_id is None and not index["accounts"]:
         print("등록된 계정이 없습니다.")
         print("/account add [이름] 으로 먼저 계정을 등록하세요.")
         return False
@@ -114,7 +208,7 @@ def cmd_switch(account_id=None):
 
         try:
             if sync_organization_names(index, organization_map):
-                save_index(index)
+                save_account_changes(before, index)
         except Exception:
             pass
 
@@ -336,38 +430,15 @@ def cmd_switch(account_id=None):
             if 0 <= idx < claude_count:
                 account_id = index["accounts"][idx]["id"]
             elif claude_count <= idx < codex_end:
-                codex_acc = codex_accounts[idx - claude_count]
-                ok, result = switch_codex_account(codex_acc)
-                plan = codex_acc.get("plan", "?")
-                plan_colors = {"Pro": Colors.CYAN, "Plus": Colors.CYAN, "Free": Colors.DIM}
-                plan_badge = c(plan_colors.get(plan, Colors.DIM), f"[{plan}]")
-                print()
-                if ok:
-                    print(c(Colors.GREEN, f"  계정 전환 완료: {codex_acc['name']} {plan_badge}"))
-                    print(c(Colors.DIM, "  " + "─" * 40))
-                    print(c(Colors.YELLOW, "  Codex를 재시작해야 변경사항이 적용됩니다."))
-                else:
-                    print(c(Colors.RED, f"  전환 실패: {result}"))
-                print()
-                return ok
+                return _switch_to_codex(codex_accounts[idx - claude_count])
             elif codex_end <= idx < total_count:
-                agy_acc = agy_accounts[idx - codex_end]
-                ok, result = switch_agy_account(agy_acc)
-                print()
-                if ok:
-                    print(c(Colors.GREEN, f"  계정 전환 완료: {agy_acc['name']} {c(Colors.CYAN, '[AGY]')}"))
-                    print(c(Colors.DIM, "  " + "─" * 40))
-                    print(c(Colors.YELLOW, "  새 AGY 세션에서 변경사항이 적용됩니다."))
-                else:
-                    print(c(Colors.RED, f"  전환 실패: {result}"))
-                print()
-                return ok
+                return _switch_to_agy(agy_accounts[idx - codex_end])
             else:
                 print(f"잘못된 번호입니다: {choice}")
                 return False
         except ValueError:
-            # 숫자가 아니면 account_id로 시도
-            account_id = choice
+            # 숫자가 아니면 ID 나 이름으로 시도
+            return cmd_switch(choice)
 
         # 대화형 선택 시 이미 가져온 사용량 데이터를 전환 후 재사용
         prefetched_usage = usage_map.get(account_id)
@@ -378,21 +449,6 @@ def cmd_switch(account_id=None):
         if acc["id"] == account_id:
             account = acc
             break
-
-    if not account and is_agy_available():
-        agy_index = load_agy_index()
-        agy_acc = next((acc for acc in agy_index.get("accounts", []) if acc.get("id") == account_id), None)
-        if agy_acc:
-            ok, result = switch_agy_account(agy_acc)
-            print()
-            if ok:
-                print(c(Colors.GREEN, f"  계정 전환 완료: {agy_acc['name']} {c(Colors.CYAN, '[AGY]')}"))
-                print(c(Colors.DIM, "  " + "─" * 40))
-                print(c(Colors.YELLOW, "  새 AGY 세션에서 변경사항이 적용됩니다."))
-            else:
-                print(c(Colors.RED, f"  전환 실패: {result}"))
-            print()
-            return ok
 
     if not account:
         print(f"계정을 찾을 수 없습니다: {account_id}")
@@ -471,7 +527,7 @@ def cmd_switch(account_id=None):
                 if acc["id"] == account_id:
                     index["accounts"][i]["credentialFile"] = credential_file
                     break
-            save_index(index)
+            save_account_changes(before, index)
             log("INFO", f"switch: credentialFile index 복구됨 ({account['name']})")
 
     if credential_file:
@@ -505,8 +561,13 @@ def cmd_switch(account_id=None):
                 print(c(Colors.RED, f"  {error}"))
 
     # Update active account
-    index["activeAccountId"] = account_id
-    save_index(index)
+    save_error = None
+    try:
+        with update_index() as latest:
+            if any(acc["id"] == account_id for acc in latest["accounts"]):
+                latest["activeAccountId"] = account_id
+    except IndexBusyError as error:
+        save_error = error
 
     # Plan 정보
     plan = account.get("plan", "?")
@@ -514,7 +575,11 @@ def cmd_switch(account_id=None):
     plan_badge = c(plan_colors.get(plan, Colors.DIM), f"[{plan}]")
 
     print()
-    print(c(Colors.GREEN, f"  계정 전환 완료: {account['name']} {plan_badge}"))
+    if save_error:
+        print(c(Colors.YELLOW, f"  로그인은 {account['name']} 계정으로 바뀌었지만 목록의 활성 표시는 저장하지 못했습니다"))
+        print(c(Colors.DIM, f"  {save_error}"))
+    else:
+        print(c(Colors.GREEN, f"  계정 전환 완료: {account['name']} {plan_badge}"))
     print(c(Colors.DIM, "  " + "─" * 40))
     print(f"  {account['email']}")
 

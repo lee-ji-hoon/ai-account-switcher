@@ -1,10 +1,13 @@
 """
 Account business logic: plan detection, duplicate checking, name generation
 """
+import json
+import os
 import re
 from datetime import datetime
 
-from .storage import load_index, update_profile_organization_name
+from .config import ACCOUNTS_DIR
+from .storage import load_index, update_index, update_profile_organization_name
 
 
 def is_setup_token_account(acc):
@@ -145,6 +148,85 @@ def is_account_duplicate(email, org_uuid=None):
         if not stored_org and not org_uuid:
             return True
     return False
+
+
+def stored_org_uuid(account):
+    """저장 항목의 조직 UUID. 항목에 없으면 그 항목의 profile 파일에서 읽고, 둘 다 없으면 None."""
+    if account.get("organizationUuid"):
+        return account["organizationUuid"]
+    try:
+        profile = json.loads((ACCOUNTS_DIR / account["profileFile"]).read_text())
+        return profile.get("organizationUuid") or None
+    except (KeyError, OSError, ValueError, AttributeError):
+        return None
+
+
+def _is_owner(account, entry):
+    """account 가 entry 와 같은 계정의 항목인지. 확실하지 않으면 False."""
+    if account.get("email") != entry["email"]:
+        return False
+    stored_org, new_org = stored_org_uuid(account), entry.get("organizationUuid")
+    if stored_org or not new_org:
+        return stored_org == new_org
+    # 조직 정보 없이 저장한 옛 항목. 팀 조직은 이름까지 같아야 같은 계정이다.
+    stored_name, new_name = account.get("organizationName"), entry.get("organizationName")
+    return stored_name == new_name if stored_name else not _is_real_org(new_name)
+
+
+def register_account(entry, profile, credential, make_active=False, keep_name=False, keep_credential=False):
+    """목록에 계정을 넣고 profile·credential 파일을 쓴다. entry["id"] 를 다른 계정이 쓰면 새 ID 를 만든다.
+
+    Args:
+        credential: None 이면 credential 파일을 쓰지 않는다.
+        keep_name: 같은 계정의 항목이 있으면 그 이름을 두고, 조직까지 같으면 아무것도 하지 않는다.
+        keep_credential: 같은 계정의 저장된 credential 파일을 덮지 않는다.
+
+    Returns:
+        저장한 항목. 아무것도 하지 않았으면 None.
+    """
+    with update_index() as index:
+        account_id, number = entry["id"], 1
+        while True:
+            holders = [acc for acc in index["accounts"] if acc.get("id") == account_id]
+            if all(_is_owner(acc, entry) for acc in holders):
+                break
+            number += 1
+            account_id = f"{entry['id']}_{number}"
+        existing = holders[0] if holders else None
+        if existing and keep_name and existing.get("organizationUuid") == entry.get("organizationUuid"):
+            return None
+
+        saved = dict(entry, id=account_id, profileFile=f"profile_{account_id}.json",
+                     credentialFile=f"credential_{account_id}.json")
+        if existing:
+            for key in ("createdAt", "profileFile", "credentialFile") + (("name",) if keep_name else ()):
+                saved[key] = existing.get(key) or saved[key]
+
+        _write_private(ACCOUNTS_DIR / saved["profileFile"], profile)
+        credential_path = ACCOUNTS_DIR / saved["credentialFile"]
+        is_new_token = credential is not None and not (existing and keep_credential and credential_path.exists())
+        if is_new_token:
+            _write_private(credential_path, credential)
+
+        if existing:
+            existing.update(saved)
+            if is_new_token:
+                lift_refresh_block(existing)
+        else:
+            index["accounts"].append(saved)
+        if make_active:
+            index["activeAccountId"] = account_id
+    return saved
+
+
+def lift_refresh_block(account):
+    for key in ("refreshBlocked", "refreshBlockedAt", "refreshSoftBlock"):
+        account.pop(key, None)
+
+
+def _write_private(path, data):
+    path.write_text(json.dumps(data, indent=2, ensure_ascii=False))
+    os.chmod(path, 0o600)
 
 
 def is_same_account(acc, current_oauth):

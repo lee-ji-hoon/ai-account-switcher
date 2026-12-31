@@ -7,7 +7,7 @@ from pathlib import Path
 
 from ..config import __version__
 from ..ui import c, Colors
-from ..storage import load_index, save_index, get_current_account
+from ..storage import load_index, update_index, get_current_account
 from ..version import UPDATE_COMMAND, check_for_updates
 from .setup_token_cmd import active_setup_token_or_warn, print_claude_function_problem, print_setup_token_status
 
@@ -48,14 +48,11 @@ def cmd_current():
 
 def cmd_rename(account_id, new_name):
     """계정 이름 변경"""
-    index = load_index()
-
-    # Find account
-    account = None
-    for acc in index["accounts"]:
-        if acc["id"] == account_id:
-            account = acc
-            break
+    with update_index() as index:
+        account = next((acc for acc in index["accounts"] if acc["id"] == account_id), None)
+        if account:
+            old_name = account["name"]
+            account["name"] = new_name
 
     if not account:
         print(f"계정을 찾을 수 없습니다: {account_id}")
@@ -63,10 +60,6 @@ def cmd_rename(account_id, new_name):
         for acc in index["accounts"]:
             print(f"   - {acc['id']}: {acc['name']}")
         return False
-
-    old_name = account["name"]
-    account["name"] = new_name
-    save_index(index)
 
     print(f"이름 변경 완료: {old_name} → {new_name}")
     return True
@@ -86,21 +79,14 @@ def cmd_set_plan(account_id, plan):
         print(f"사용 가능: {', '.join(valid_plans)}")
         return False
 
-    index = load_index()
-
-    # Find account
-    account = None
-    for acc in index["accounts"]:
-        if acc["id"] == account_id:
-            account = acc
-            break
+    with update_index() as index:
+        account = next((acc for acc in index["accounts"] if acc["id"] == account_id), None)
+        if account:
+            account["plan"] = plan
 
     if not account:
         print(f"계정을 찾을 수 없습니다: {account_id}")
         return False
-
-    account["plan"] = plan
-    save_index(index)
 
     print(f"Plan 설정 완료: {account['name']} → {plan}")
     return True
@@ -218,7 +204,7 @@ def cmd_help():
     add [name]          계정 저장 (터미널에서는 /login 계정과 setup-token 중에 고름)
     export              현재 계정 정보 추출 (다른 컴으로 옮기기)
     import              다른 컴의 계정 가져오기
-    switch [id]         계정 전환 (인자 없으면 대화형 선택)
+    switch [번호|이름]  계정 전환 (ID 도 가능, 인자 없으면 대화형 선택)
     auto [on|off]       한도가 차면 다른 계정으로 자동 전환 (인자 없으면 설정과 상태)
     remove [id]         저장된 계정 삭제
     rename [id] [name]  계정 이름 변경
@@ -234,6 +220,7 @@ def cmd_help():
   {c(Colors.CYAN, '예시')}:
     /account add 업무용
     /account switch          {c(Colors.DIM, '# 대화형 선택')}
+    /account switch 2
     /account switch personal
     /account setup-hook      {c(Colors.DIM, '# 로그인 시 자동 등록 Hook 설정')}
     /account check           {c(Colors.DIM, '# 토큰 만료 확인')}

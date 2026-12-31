@@ -6,6 +6,7 @@ import io
 import json
 import sys
 
+from ..storage import IndexBusyError
 from .list_cmd import cmd_list
 from .add_cmd import cmd_add, cmd_auto_add
 from .auto_cmd import cmd_auto
@@ -29,7 +30,14 @@ def _utf8(text):
 
 def main():
     """Main entry point for CLI"""
-    args = sys.argv[1:]
+    try:
+        _dispatch(sys.argv[1:])
+    except IndexBusyError as error:
+        print(error, file=sys.stderr)
+        raise SystemExit(1)
+
+
+def _dispatch(args):
 
     # 버전 옵션 처리
     if args and args[0] in ("--version", "-v", "-V", "version"):
@@ -62,8 +70,9 @@ def main():
         extra = args[1:] if len(args) > 1 else None
         cmd_launch(extra)
     elif args[0] == "switch":
-        account_id = args[1] if len(args) > 1 else None
-        cmd_switch(account_id)
+        wanted = _utf8(" ".join(args[1:])) if len(args) > 1 else None
+        if not cmd_switch(wanted) and wanted is not None:
+            raise SystemExit(1)
     elif args[0] == "switch-provider":
         if len(args) != 4 or args[3] != "--json":
             from ..provider_switch import SwitchResult

@@ -5,7 +5,7 @@ import unittest
 from contextlib import ExitStack, redirect_stdout
 from datetime import datetime, timezone
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 from claude_account_manager import api, storage
 from claude_account_manager.account import sync_organization_names
@@ -145,7 +145,7 @@ class ClaudeListDisplayTest(unittest.TestCase):
                     list_cmd, "fetch_organization", return_value={"uuid": "org-1", "name": "SOOP_APEX_1"}
                 )
             )
-            save_index = stack.enter_context(patch.object(list_cmd, "save_index"))
+            save_changes = stack.enter_context(patch.object(list_cmd, "save_account_changes"))
             stack.enter_context(
                 patch("claude_account_manager.codex_provider.is_codex_available", return_value=False)
             )
@@ -161,7 +161,7 @@ class ClaudeListDisplayTest(unittest.TestCase):
         output = stdout.getvalue()
         self.assertIn("work @SOOP_APEX_1 [Team]", output)
         self.assertRegex(output, r"Fable \S+ 87%")
-        save_index.assert_called_with(index)
+        save_changes.assert_called_with(ANY, index)
 
 
 if __name__ == "__main__":
