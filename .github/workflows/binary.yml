@@ -1,0 +1,90 @@
+name: Command line binary
+
+on:
+  pull_request:
+    paths:
+      - "cli/**"
+      - ".claude-plugin/plugin.json"
+      - "hooks-handlers/prompt-submit.sh"
+      - "scripts/build-binary.sh"
+      - ".github/workflows/binary.yml"
+  push:
+    branches: [develop]
+    paths:
+      - "cli/**"
+      - ".claude-plugin/plugin.json"
+      - "hooks-handlers/prompt-submit.sh"
+      - "scripts/build-binary.sh"
+      - ".github/workflows/binary.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  # test.yml 은 Linux 에서 돈다. 이 실행 파일은 맥에서만 만들 수 있다.
+  build:
+    runs-on: macos-15
+    env:
+      RUSTUP_TOOLCHAIN: "1.100.1"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust
+        run: >-
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          --component clippy,rustfmt
+          --target aarch64-apple-darwin,x86_64-apple-darwin
+      - name: Check the source
+        working-directory: cli
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets --locked -- -D warnings
+          cargo test --locked
+      - name: Build one binary for both architectures
+        run: |
+          mkdir dist
+          scripts/build-binary.sh dist/switchboard
+          cd dist
+          shasum -a 256 switchboard > switchboard.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: switchboard-binary
+          path: dist/
+          if-no-files-found: error
+
+  # Intel 쪽은 Intel 러너에서만 확인할 수 있다.
+  run-on-each-architecture:
+    needs: build
+    strategy:
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: switchboard-binary
+          path: dist
+      - name: Run the downloaded binary
+        run: |
+          cd dist
+          shasum -a 256 -c switchboard.sha256
+          chmod 755 switchboard
+          version="$(python3 -c 'import json; print(json.load(open("../.claude-plugin/plugin.json"))["version"])')"
+          test "$(./switchboard --version)" = "switchboard $version"
+
+  # 소스를 빌드하고 시험하는 job 에는 증명을 쓰는 권한을 주지 않는다.
+  attest:
+    if: github.event_name == 'push'
+    needs: run-on-each-architecture
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: switchboard-binary
+          path: dist
+      - uses: actions/attest@v4
+        with:
+          subject-path: dist/switchboard

@@ -310,6 +310,11 @@ class VersionContractTests(unittest.TestCase):
             workflow.index("gh release create"),
         )
         self.assertLess(
+            workflow.index("run: scripts/check-binary.sh"),
+            workflow.index("Run complete release gate"),
+            "the committed binary must be verified before anything runs it",
+        )
+        self.assertLess(
             workflow.index("Build and verify Switchboard.app"),
             workflow.index("gh release create"),
         )
@@ -424,6 +429,13 @@ class VersionContractTests(unittest.TestCase):
             ".claude-plugin/marketplace.json",
             "pyproject.toml",
             "CHANGELOG.md",
+            'git commit -m "chore: prepare v{version}"',
+            "git push origin develop",
+            "--workflow binary.yml",
+            "gh run watch",
+            "gh run download",
+            "scripts/check-binary.sh",
+            "scripts/check-binary.sh",
             "--base-ref",
             '"$PYTHON38" -m unittest discover -s tests -p \'test_*.py\'',
             '"$PYTHON38" -m unittest discover -s prototype/switchboard-menubar/tests -p \'test_*.py\'',
@@ -431,7 +443,7 @@ class VersionContractTests(unittest.TestCase):
             "bash tests/test_install_shell.sh",
             "prototype/switchboard-menubar/run.sh --build-only",
             "codesign --verify --deep --strict",
-            "git add .claude-plugin/plugin.json .claude-plugin/marketplace.json pyproject.toml CHANGELOG.md README.md README.ko.md",
+            "git add bin/switchboard bin/switchboard.sha256 .claude-plugin/plugin.json .claude-plugin/marketplace.json pyproject.toml CHANGELOG.md README.md README.ko.md",
             "git commit",
             "git push origin develop",
             "git fetch origin '{}'".format(DEVELOP_REFSPEC),
@@ -825,7 +837,8 @@ class VersionContractTests(unittest.TestCase):
             "hooks-handlers/prompt-submit.sh"
         )
         stage_command = (
-            "git add .claude-plugin/plugin.json .claude-plugin/marketplace.json "
+            "git add bin/switchboard bin/switchboard.sha256 "
+            ".claude-plugin/plugin.json .claude-plugin/marketplace.json "
             "pyproject.toml CHANGELOG.md README.md README.ko.md"
         )
         clean_command = (
@@ -857,7 +870,7 @@ class VersionContractTests(unittest.TestCase):
         self.assertEqual(
             [stage_command],
             git_commands_after_gate,
-            "only the four-file staging command may occur between gates and commit",
+            "only the staging command may occur between gates and commit",
         )
 
     def test_release_skill_fails_closed_when_remote_tag_fetch_fails(self):
