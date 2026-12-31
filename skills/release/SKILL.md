@@ -144,6 +144,15 @@ If this step or the gate fails after the push, discard the uncommitted files in
 `bin/`, fix the cause on develop, then start again from step 1. An unchanged
 `cli/` and version reuse the same build.
 
+Push a fix to `cli/` or `.claude-plugin/plugin.json` as a single ordinary commit
+at the tip of develop: not through a merge commit, and with no other commit
+after it in the same push. CI builds and attests the pushed tip, while
+`SOURCE_SHA` above and `scripts/check-binary.sh` look for the last commit that
+changed those paths, so the two must be the same commit. If they already differ,
+this step stops with `binary workflow run was not created` and running it again
+cannot help. Push one more commit that changes `cli/` or
+`.claude-plugin/plugin.json` at the tip, then start again from step 1.
+
 ### 5. Run the full release gate
 
 Run every command and stop on the first failure:

@@ -24,6 +24,7 @@ gh attestation verify bin/switchboard \
     --signer-workflow "$REPOSITORY/.github/workflows/binary.yml" \
     --source-ref refs/heads/develop \
     --source-digest "$SOURCE_SHA" \
+    --deny-self-hosted-runners \
     || fail "bin/switchboard was not built by CI from $SOURCE_SHA"
 
 # 어디서 온 것인지 확인한 뒤에만 실행한다.

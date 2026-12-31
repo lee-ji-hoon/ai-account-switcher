@@ -1,11 +1,11 @@
 //! 메시지 훅을 Claude Code 가 부르는 모양 그대로 부른다. `security` 와 `python3` 는 가짜다.
 
 use std::cell::Cell;
-use std::fs::{self, Permissions};
+use std::fs::{self, DirEntry, Permissions};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -20,10 +20,11 @@ echo "security $*" >>"$HOME/calls"
 [ -f "$HOME/keychain" ] || exit 44
 cat "$HOME/keychain"
 "#;
-/// 판정은 시험이 끝나 HOME 이 지워질 때까지 끝나지 않는다.
+/// 갱신은 HOME 의 on-refresh 를 이어서 실행한다. 판정은 시험이 끝나 HOME 이 지워질 때까지 끝나지 않는다.
 const FAKE_PYTHON: &str = r#"#!/bin/sh
 echo "python3 ${1##*/} $2 $3 config=${CLAUDE_CONFIG_DIR-none}" >>"$HOME/calls"
 echo "stdout of $2"
+[ "$2" = refresh-expiring ] && [ -f "$HOME/on-refresh" ] && . "$HOME/on-refresh"
 turns=0
 while [ "$2" = auto-run ] && [ -d "$HOME" ] && [ $turns -lt 400 ]; do sleep 0.05; turns=$((turns + 1)); done
 "#;
@@ -84,8 +85,7 @@ impl Mac {
         self.root.join("home/.claude/accounts")
     }
 
-    /// 훅이 출력한 것. 훅은 언제나 성공으로 끝나고 stderr 에 아무것도 쓰지 않아야 한다.
-    fn prompt(&self, config_dir: Option<&str>) -> String {
+    fn start(&self, config_dir: Option<&str>) -> Child {
         let mut hook = Command::new("bash");
         hook.arg(self.root.join("plugin/hooks-handlers/prompt-submit.sh"))
             .env_clear()
@@ -104,21 +104,32 @@ impl Mac {
         }
         let hook = hook.spawn().unwrap();
         self.last_hook.set(hook.id());
-        let output = hook.wait_with_output().unwrap();
-        assert_eq!(
-            (
-                output.status.code(),
-                String::from_utf8_lossy(&output.stderr).as_ref()
-            ),
-            (Some(0), "")
-        );
-        String::from_utf8(output.stdout).unwrap()
+        hook
+    }
+
+    /// 훅이 출력한 것. 훅은 언제나 성공으로 끝나고 stderr 에 아무것도 쓰지 않아야 한다.
+    fn prompt(&self, config_dir: Option<&str>) -> String {
+        finish(self.start(config_dir))
+    }
+
+    fn notices_left(&self) -> usize {
+        let is_notice = |entry: &DirEntry| {
+            let name = entry.file_name();
+            name.to_string_lossy().starts_with(".auto-switch-notice")
+        };
+        let entries = fs::read_dir(self.accounts()).unwrap();
+        entries.map(Result::unwrap).filter(is_notice).count()
     }
 
     /// 마지막 훅이 끝난 뒤에도 그 훅이 띄운 프로세스가 남아 있는지.
     fn is_judging(&self) -> bool {
+        self.signal_last_hook("-0")
+    }
+
+    /// 마지막 훅과 그 훅이 띄운 프로세스 모두에 신호를 보낸다. 하나도 없으면 false.
+    fn signal_last_hook(&self, signal: &str) -> bool {
         Command::new("/bin/kill")
-            .args(["-0", "--", &format!("-{}", self.last_hook.get())])
+            .args([signal, "--", &format!("-{}", self.last_hook.get())])
             .stderr(Stdio::null())
             .status()
             .unwrap()
@@ -144,6 +155,18 @@ impl Mac {
     }
 }
 
+fn finish(hook: Child) -> String {
+    let output = hook.wait_with_output().unwrap();
+    assert_eq!(
+        (
+            output.status.code(),
+            String::from_utf8_lossy(&output.stderr).as_ref()
+        ),
+        (Some(0), "")
+    );
+    String::from_utf8(output.stdout).unwrap()
+}
+
 fn read(path: &Path) -> String {
     fs::read_to_string(path).unwrap_or_default()
 }
@@ -157,6 +180,8 @@ fn credential(minutes_left: u128) -> String {
 const SECURITY: &str = "security find-generic-password -s Claude Code-credentials -a tester -w";
 const REFRESH: &str = "python3 account_manager.py refresh-expiring 1 config=none";
 const AUTO_RUN: &str = "python3 account_manager.py auto-run  config=none";
+const NOTICE_FILE: &str = "home/.claude/accounts/.auto-switch-notice.json";
+const NOTICE: &str = r#"{"systemMessage": "자동 전환: a → b"}"#;
 
 #[test]
 fn quiet_prompt_ends_without_python_and_changes_only_the_log() {
@@ -214,8 +239,7 @@ fn hook_returns_while_the_judgement_is_still_running() {
 #[test]
 fn switch_is_announced_once_as_the_only_output() {
     let mac = Mac::new();
-    let notice = r#"{"systemMessage": "자동 전환: a → b"}"#;
-    mac.write("home/.claude/accounts/.auto-switch-notice.json", notice);
+    mac.write(NOTICE_FILE, NOTICE);
     mac.write(
         "home/.claude/accounts/auto-switch.json",
         r#"{"enabled": true}"#,
@@ -228,19 +252,55 @@ fn switch_is_announced_once_as_the_only_output() {
     );
     assert!(!mac.is_judging(), "격리된 세션은 판정하지 않는다");
     assert_eq!(mac.calls(1), [REFRESH]);
-    assert_eq!(mac.prompt(None), notice);
+    assert_eq!(mac.prompt(None), NOTICE);
+    assert!(mac.is_judging(), "알린 훅도 판정을 기다리지 않는다");
     assert_eq!(mac.calls(2), [REFRESH, AUTO_RUN]);
     assert!(mac.log().contains("stdout of refresh-expiring"));
     assert_eq!(mac.prompt(None), "stdout of refresh-expiring\n");
-    let left = fs::read_dir(mac.accounts()).unwrap().filter(|entry| {
-        entry
-            .as_ref()
-            .unwrap()
-            .file_name()
-            .to_string_lossy()
-            .starts_with(".auto-switch-notice")
-    });
-    assert_eq!(left.count(), 0);
+    assert_eq!(mac.notices_left(), 0);
+}
+
+#[test]
+fn switch_is_still_announced_when_the_program_dies_during_a_refresh() {
+    let mac = Mac::new();
+    mac.write("home/.claude/accounts/b.json", &credential(30));
+    mac.write(NOTICE_FILE, NOTICE);
+    mac.write("home/on-refresh", r#"rm "$HOME/on-refresh"; kill -9 $PPID"#);
+    assert_eq!(mac.prompt(None), NOTICE);
+    assert_eq!(mac.calls(2), [REFRESH, REFRESH]);
+    assert_eq!(mac.notices_left(), 0);
+}
+
+#[test]
+fn next_prompt_announces_a_switch_when_the_whole_hook_was_killed_during_a_refresh() {
+    let mac = Mac::new();
+    mac.write("home/.claude/accounts/b.json", &credential(30));
+    mac.write(NOTICE_FILE, NOTICE);
+    mac.write("home/on-refresh", "sleep 20");
+    let hook = mac.start(None);
+    assert_eq!(mac.calls(1), [REFRESH]);
+    assert!(mac.signal_last_hook("-9"));
+    assert_eq!(hook.wait_with_output().unwrap().stdout, b"");
+
+    mac.write("home/on-refresh", "");
+    assert_eq!(mac.prompt(None), NOTICE);
+    assert_eq!(mac.notices_left(), 0);
+}
+
+#[test]
+fn overlapping_prompts_announce_a_switch_once() {
+    let mac = Mac::new();
+    mac.write("home/.claude/accounts/b.json", &credential(30));
+    mac.write(NOTICE_FILE, NOTICE);
+    mac.write(
+        "home/on-refresh",
+        "while [ \"$(grep -c refresh-expiring \"$HOME/calls\")\" -lt 3 ]; do sleep 0.02; done",
+    );
+    let hooks: Vec<Child> = (0..3).map(|_| mac.start(None)).collect();
+    let mut outputs: Vec<String> = hooks.into_iter().map(finish).collect();
+    outputs.sort();
+    assert_eq!(outputs, ["", "", NOTICE]);
+    assert_eq!(mac.notices_left(), 0);
 }
 
 #[test]

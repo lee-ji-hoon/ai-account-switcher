@@ -103,6 +103,10 @@ assert_equal "$(run_prompt_hook)" "PROGRAM=prompt-hook" "실행 파일의 출력
 chmod 644 "$PROGRAM"
 assert_contains "$(run_prompt_hook)" "ARGS=refresh-expiring 1" "실행 권한이 없으면 Python으로 감"
 
+: >"$PROGRAM"
+chmod 755 "$PROGRAM"
+assert_contains "$(run_prompt_hook)" "ARGS=refresh-expiring 1" "빈 파일이면 Python으로 감"
+
 printf '#!/bin/sh\nexit 2\n' >"$PROGRAM"
 chmod 755 "$PROGRAM"
 assert_contains "$(run_prompt_hook)" "ARGS=refresh-expiring 1" "0이 아닌 값으로 끝나면 Python으로 감"

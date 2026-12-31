@@ -308,7 +308,7 @@ flowchart LR
 | `account_store.rs`, `keychain.rs`, `cc_fleet.rs`, `auto_switch.rs`, `log_file.rs`, `local_time.rs` | 바깥 대상마다 파일 하나 |
 | `old_python.rs` | 아직 옮기지 않은 일을 Python 판에 넘김 |
 
-실행 파일은 0으로 끝났을 때만 일을 마친 것입니다. 없거나, 돌지 않거나, 다른 값으로 끝나면 `prompt-submit.sh` 가 Python으로 처음부터 합니다. 저장소에는 `.github/workflows/binary.yml` 이 만든 것만 넣고 `scripts/check-binary.sh` 가 그것을 확인합니다.
+실행 파일은 0으로 끝났을 때만 일을 마친 것입니다. 없거나, 비었거나, 돌지 않거나, 다른 값으로 끝나면 `prompt-submit.sh` 가 Python으로 처음부터 합니다. 자동 전환 알림은 실행 파일이 아니라 `prompt-submit.sh` 가 일을 마친 뒤에 보여 줍니다. 그래서 실행 파일이나 훅이 도중에 죽어도 알림 파일이 남아 다음에 보입니다. 저장소에는 `.github/workflows/binary.yml` 이 만든 것만 넣고 `scripts/check-binary.sh` 가 그것을 확인합니다.
 
 ## 세션 시작 Hook
 

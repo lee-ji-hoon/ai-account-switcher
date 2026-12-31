@@ -26,17 +26,14 @@ impl OldPython {
         })
     }
 
-    /// 끝날 때까지 기다린다. output 이 없으면 이 프로그램의 출력으로 내보낸다.
-    pub(crate) fn refresh_expiring(&self, output: Option<File>) {
-        let mut command = Command::new("python3");
-        command
+    /// 끝날 때까지 기다린다. 출력은 이 프로그램의 출력으로 나간다.
+    pub(crate) fn refresh_expiring(&self) {
+        let finished = Command::new("python3")
             .arg(&self.manager)
             .args(["refresh-expiring", "1"])
-            .env_remove("CLAUDE_CONFIG_DIR");
-        if let Some(output) = output {
-            command.stdout(output);
-        }
-        if let Err(error) = command.status() {
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .status();
+        if let Err(error) = finished {
             eprintln!("python3: {error}");
         }
     }

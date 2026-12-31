@@ -92,6 +92,7 @@ class BinaryCheckTests(unittest.TestCase):
             "--signer-workflow lee-ji-hoon/ai-account-switcher/.github/workflows/binary.yml",
             arguments,
         )
+        self.assertIn("--deny-self-hosted-runners", arguments)
 
     def test_binary_without_an_attestation_is_never_run(self):
         self.assert_rejected(self.check(GH_STATUS="1"), "was not built by CI")
