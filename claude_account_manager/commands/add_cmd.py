@@ -8,7 +8,7 @@ from datetime import datetime
 
 from ..config import ACCOUNTS_DIR
 from ..ui import c, Colors
-from ..storage import load_index, save_index, get_current_account
+from ..storage import IndexBusyError, load_index, put_account, update_index, get_current_account
 from ..keychain import get_keychain_credential
 from ..account import detect_plan_from_credential, generate_account_name, generate_account_id, is_account_duplicate, get_org_info, _is_real_org
 from ..owner import credential_matches_identity, credential_matches_slot
@@ -166,20 +166,22 @@ def cmd_add(name=None):
                     else:
                         print(c(Colors.YELLOW, "  토큰 소유자를 확인할 수 없습니다 (네트워크). 잠시 후 다시 시도하세요."))
                     return False
-                credential_path = ACCOUNTS_DIR / acc.get("credentialFile", f"credential_{acc['id']}.json")
-                credential_path.write_text(json.dumps(credential, indent=2, ensure_ascii=False))
-                os.chmod(credential_path, 0o600)
-
-                # Plan도 자동 감지해서 갱신 + soft-block 해제
                 detected_plan = detect_plan_from_credential(credential)
-                for i, a in enumerate(index["accounts"]):
-                    if a["id"] == acc["id"]:
-                        index["accounts"][i]["plan"] = detected_plan
-                        index["accounts"][i].pop("refreshBlocked", None)
-                        index["accounts"][i].pop("refreshBlockedAt", None)
-                        index["accounts"][i].pop("refreshSoftBlock", None)
-                        break
-                save_index(index)
+                # 답을 기다리는 동안 삭제됐을 수 있어 최신 목록에 있을 때만 저장한다.
+                with update_index() as latest:
+                    saved = next((a for a in latest["accounts"] if a["id"] == acc["id"]), None)
+                    if saved is None:
+                        print(c(Colors.RED, f"  그 사이 삭제된 계정입니다: {acc['id']}"))
+                        return False
+                    credential_path = ACCOUNTS_DIR / saved.get("credentialFile", f"credential_{acc['id']}.json")
+                    credential_path.write_text(json.dumps(credential, indent=2, ensure_ascii=False))
+                    os.chmod(credential_path, 0o600)
+
+                    # Plan도 자동 감지해서 갱신 + soft-block 해제
+                    saved["plan"] = detected_plan
+                    saved.pop("refreshBlocked", None)
+                    saved.pop("refreshBlockedAt", None)
+                    saved.pop("refreshSoftBlock", None)
 
                 print()
                 print(c(Colors.GREEN, f"  토큰 갱신 완료: {acc['id']}"))
@@ -286,9 +288,7 @@ def cmd_add(name=None):
         account_entry["organizationName"] = org_name
     if org_uuid:
         account_entry["organizationUuid"] = org_uuid
-    index["accounts"].append(account_entry)
-    index["activeAccountId"] = account_id
-    save_index(index)
+    put_account(account_entry, make_active=True)
 
     print()
     print(c(Colors.GREEN, "  계정 저장 완료"))
@@ -374,7 +374,6 @@ def cmd_auto_add():
     os.chmod(credential_path, 0o600)
 
     # 9. index 업데이트
-    index = load_index()
     account_entry = {
         "id": account_id,
         "name": name,
@@ -388,9 +387,15 @@ def cmd_auto_add():
         account_entry["organizationName"] = org_name
     if org_uuid:
         account_entry["organizationUuid"] = org_uuid
-    index["accounts"].append(account_entry)
-    index["activeAccountId"] = account_id
-    save_index(index)
+    try:
+        with update_index() as index:
+            if any(acc["id"] == account_id for acc in index["accounts"]):
+                return False
+            index["accounts"].append(account_entry)
+            index["activeAccountId"] = account_id
+    except IndexBusyError as error:
+        print(f"[auto-add] {error}", file=sys.stderr)
+        return False
 
     # 9. 성공 메시지
     org_suffix = f" @{org_name}" if _is_real_org(org_name) else ""

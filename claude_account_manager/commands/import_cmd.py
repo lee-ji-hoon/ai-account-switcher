@@ -10,7 +10,7 @@ from pathlib import Path
 
 from ..config import ACCOUNTS_DIR
 from ..ui import c, Colors
-from ..storage import load_index, save_index, load_claude_json
+from ..storage import put_account, load_claude_json
 from ..account import detect_plan_from_credential, is_account_duplicate, generate_account_id, get_org_info, _is_real_org
 
 
@@ -285,7 +285,6 @@ def _register_account(profile, credential):
     os.chmod(credential_path, 0o600)
 
     # Index 업데이트 (activeAccountId는 변경하지 않음 - 현재 로그인 세션 보존)
-    index = load_index()
     account_entry = {
         "id": account_id,
         "name": name,
@@ -299,8 +298,7 @@ def _register_account(profile, credential):
         account_entry["organizationName"] = org_name
     if org_uuid:
         account_entry["organizationUuid"] = org_uuid
-    index["accounts"].append(account_entry)
-    save_index(index)
+    put_account(account_entry)
 
     # 성공 메시지
     print()

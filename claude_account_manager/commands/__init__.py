@@ -6,6 +6,7 @@ import io
 import json
 import sys
 
+from ..storage import IndexBusyError
 from .list_cmd import cmd_list
 from .add_cmd import cmd_add, cmd_auto_add
 from .auto_cmd import cmd_auto
@@ -29,7 +30,14 @@ def _utf8(text):
 
 def main():
     """Main entry point for CLI"""
-    args = sys.argv[1:]
+    try:
+        _dispatch(sys.argv[1:])
+    except IndexBusyError as error:
+        print(error, file=sys.stderr)
+        raise SystemExit(1)
+
+
+def _dispatch(args):
 
     # 버전 옵션 처리
     if args and args[0] in ("--version", "-v", "-V", "version"):

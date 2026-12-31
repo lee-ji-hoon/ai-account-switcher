@@ -13,7 +13,7 @@ from pathlib import Path
 
 from ..config import ACCOUNTS_DIR
 from ..ui import c, Colors
-from ..storage import load_index, save_index
+from ..storage import put_account
 from ..account import is_account_duplicate, _is_real_org
 from ..telegram import load_telegram_config, get_chat, get_file_info, download_file
 
@@ -162,7 +162,6 @@ def _process_sync_bundle(bundle):
             os.chmod(credential_path, 0o600)
 
             # Index 업데이트
-            index = load_index()
             account_entry = {
                 "id": account_id,
                 "name": name,
@@ -179,8 +178,7 @@ def _process_sync_bundle(bundle):
             if org_uuid:
                 account_entry["organizationUuid"] = org_uuid
 
-            index["accounts"].append(account_entry)
-            save_index(index)
+            put_account(account_entry)
 
             imported += 1
             org_suffix = f" @{org_name}" if _is_real_org(org_name) else ""

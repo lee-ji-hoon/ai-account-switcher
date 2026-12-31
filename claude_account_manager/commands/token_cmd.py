@@ -1,6 +1,7 @@
 """
 cmd_check, cmd_refresh_all, cmd_refresh_expiring: Token management commands
 """
+import copy
 import fcntl
 import json
 import os
@@ -8,7 +9,7 @@ from datetime import datetime, timedelta
 
 from ..config import ACCOUNTS_DIR, SOFT_BLOCK_TTL_HOURS
 from ..ui import c, Colors
-from ..storage import load_index, save_index, get_current_account
+from ..storage import load_index, save_account_changes, get_current_account
 from ..keychain import get_keychain_credential
 from ..token import TokenStatus, check_token_status, refresh_access_token, refresh_stored_credential, persist_credential_file, is_token_expiring_soon, is_token_expired, is_token_fresh, is_credential_valid, classify_refresh_error, RefreshError
 from ..api import _fetch_usage_from_api
@@ -235,14 +236,13 @@ def _auto_migrate(index, current):
 
     레거시 필드 정리 및 누락된 credential 파일 복구.
     """
-    migrated = False
+    before = copy.deepcopy(index)
 
     for acc in index["accounts"]:
         # v2.3.0: refreshBlocked 레거시 필드 제거
         if acc.get("refreshBlocked") is not None or acc.get("refreshBlockedAt") is not None:
             acc.pop("refreshBlocked", None)
             acc.pop("refreshBlockedAt", None)
-            migrated = True
             log("INFO", f"[migrate] {acc['id']}: refreshBlocked 레거시 필드 제거")
 
         # credentialFile이 null인 계정 복구
@@ -262,7 +262,6 @@ def _auto_migrate(index, current):
                         )
                         if saved:
                             acc["credentialFile"] = cred_file
-                            migrated = True
                             log("INFO", f"[migrate] {acc['id']}: credential 파일 생성 (keychain)")
                             print(f"[migrate] {acc['id']}: credential 저장됨")
                         else:
@@ -270,12 +269,10 @@ def _auto_migrate(index, current):
             elif cred_path.exists():
                 # 비활성 계정: 디스크에 파일이 있으면 index만 복구
                 acc["credentialFile"] = cred_file
-                migrated = True
                 log("INFO", f"[migrate] {acc['id']}: credentialFile index 복구")
                 print(f"[migrate] {acc['id']}: credentialFile 복구됨")
 
-    if migrated:
-        save_index(index)
+    save_account_changes(before, index)
 
 
 def _cc_fleet_accounts():
@@ -314,6 +311,7 @@ def cmd_refresh_all():
     _auto_migrate(index, current)
     # 마이그레이션 후 index 다시 읽기 (save 되었을 수 있음)
     index = load_index()
+    before = copy.deepcopy(index)
 
     log("INFO", f"=== SessionStart: cmd_refresh_all 시작 (계정 {len(index['accounts'])}개) ===")
     refreshed_count = 0
@@ -448,7 +446,7 @@ def cmd_refresh_all():
             error_count += 1
 
     # index 저장 (Plan 정보 갱신)
-    save_index(index)
+    save_account_changes(before, index)
 
     log("INFO", f"cmd_refresh_all 완료 (갱신: {refreshed_count}, 스킵: {skipped_count}, 실패: {error_count})")
     return refreshed_count
@@ -505,6 +503,7 @@ def cmd_refresh_expiring(hours=1):
     index = load_index()
     if not index["accounts"]:
         return 0
+    before = copy.deepcopy(index)
 
     log("INFO", f"--- PromptSubmit: cmd_refresh_expiring 시작 (기준: {hours}시간) ---")
     refreshed_count = 0
@@ -577,9 +576,8 @@ def cmd_refresh_expiring(hours=1):
                 _set_soft_block(acc, actual_error)
             log("ERROR", f"[{acc['id']}] 만료 임박 갱신 실패: {actual_error}")
 
-    # soft-block 설정/해제 또는 갱신 성공 시 index 저장
-    if refreshed_count > 0 or any(acc.get("refreshSoftBlock") for acc in index["accounts"]):
-        save_index(index)
+    # soft-block 설정/해제와 갱신한 Plan 저장
+    save_account_changes(before, index)
 
     if expiring_found == 0:
         log("INFO", "cmd_refresh_expiring: 만료 임박 계정 없음")

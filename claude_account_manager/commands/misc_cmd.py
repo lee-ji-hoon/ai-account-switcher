@@ -7,7 +7,7 @@ from pathlib import Path
 
 from ..config import __version__
 from ..ui import c, Colors
-from ..storage import load_index, save_index, get_current_account
+from ..storage import load_index, update_index, get_current_account
 from ..version import UPDATE_COMMAND, check_for_updates
 from .setup_token_cmd import active_setup_token_or_warn, print_claude_function_problem, print_setup_token_status
 
@@ -48,14 +48,11 @@ def cmd_current():
 
 def cmd_rename(account_id, new_name):
     """계정 이름 변경"""
-    index = load_index()
-
-    # Find account
-    account = None
-    for acc in index["accounts"]:
-        if acc["id"] == account_id:
-            account = acc
-            break
+    with update_index() as index:
+        account = next((acc for acc in index["accounts"] if acc["id"] == account_id), None)
+        if account:
+            old_name = account["name"]
+            account["name"] = new_name
 
     if not account:
         print(f"계정을 찾을 수 없습니다: {account_id}")
@@ -63,10 +60,6 @@ def cmd_rename(account_id, new_name):
         for acc in index["accounts"]:
             print(f"   - {acc['id']}: {acc['name']}")
         return False
-
-    old_name = account["name"]
-    account["name"] = new_name
-    save_index(index)
 
     print(f"이름 변경 완료: {old_name} → {new_name}")
     return True
@@ -86,21 +79,14 @@ def cmd_set_plan(account_id, plan):
         print(f"사용 가능: {', '.join(valid_plans)}")
         return False
 
-    index = load_index()
-
-    # Find account
-    account = None
-    for acc in index["accounts"]:
-        if acc["id"] == account_id:
-            account = acc
-            break
+    with update_index() as index:
+        account = next((acc for acc in index["accounts"] if acc["id"] == account_id), None)
+        if account:
+            account["plan"] = plan
 
     if not account:
         print(f"계정을 찾을 수 없습니다: {account_id}")
         return False
-
-    account["plan"] = plan
-    save_index(index)
 
     print(f"Plan 설정 완료: {account['name']} → {plan}")
     return True

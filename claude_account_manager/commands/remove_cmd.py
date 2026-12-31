@@ -7,7 +7,7 @@ import sys
 
 from ..config import ACCOUNTS_DIR
 from ..ui import c, Colors
-from ..storage import load_index, save_index, get_current_account
+from ..storage import load_index, update_index, get_current_account
 from ..account import is_same_account, is_setup_token_account, _is_real_org
 from ..auto_switch import forget as forget_auto_switch_settings
 from ..codex_provider import (
@@ -169,11 +169,9 @@ def cmd_remove(account_id=None):
 
     # Find account
     account = None
-    account_index = -1
-    for i, acc in enumerate(index["accounts"]):
+    for acc in index["accounts"]:
         if acc["id"] == account_id:
             account = acc
-            account_index = i
             break
 
     if not account:
@@ -229,11 +227,11 @@ def cmd_remove(account_id=None):
             credential_path.unlink()
 
     # Remove from index
-    index["accounts"].pop(account_index)
-    if index["activeAccountId"] == account_id:
-        index["activeAccountId"] = next(
-            (acc["id"] for acc in index["accounts"] if not is_setup_token_account(acc)), None)
-    save_index(index)
+    with update_index() as latest:
+        latest["accounts"] = [acc for acc in latest["accounts"] if acc["id"] != account_id]
+        if latest["activeAccountId"] == account_id:
+            latest["activeAccountId"] = next(
+                (acc["id"] for acc in latest["accounts"] if not is_setup_token_account(acc)), None)
     forget_auto_switch_settings(account_id)
 
     print(f"계정 삭제 완료: {account_id} ({account['name']})")

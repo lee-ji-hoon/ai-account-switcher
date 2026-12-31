@@ -22,7 +22,9 @@ from .owner import credential_matches_slot
 from .provider_switch import LOGIN_CHANGED, switch_provider
 from .setup_token import SetupTokenError, active_account, token_problem
 from .shell_integration import claude_function_problem
-from .storage import _atomic_write, ensure_accounts_dir, get_current_account, load_index, save_index
+from .storage import (
+    IndexBusyError, _atomic_write, ensure_accounts_dir, get_current_account, load_index, update_index,
+)
 from .token import (
     RefreshError, TokenStatus, classify_refresh_error, is_token_expiring_soon, refresh_access_token,
     refresh_stored_credential,
@@ -230,11 +232,13 @@ def _skip_until_login(account_id):
     from .commands.token_cmd import _set_soft_block
 
     # 갱신하는 동안 다른 프로세스가 쓴 값을 덮지 않도록 저장 직전에 다시 읽는다.
-    index = load_index()
-    for account in index["accounts"]:
-        if account["id"] == account_id:
-            _set_soft_block(account, LOGIN_NEEDED)
-            save_index(index)
+    try:
+        with update_index() as index:
+            for account in index["accounts"]:
+                if account["id"] == account_id:
+                    _set_soft_block(account, LOGIN_NEEDED)
+    except IndexBusyError as error:
+        log("WARN", str(error))
 
 
 def to_rules(account, settings, reading):

@@ -461,7 +461,9 @@ if json.loads(read("fake-keychain.json")[LOGIN_KEY])["claudeAiOauth"]["accessTok
                 self.age_state(checkedAt=60, failedAt=60)
                 self.write_login("home", mcpOAuth={"server": "now"})
                 if name == "index":
-                    (self.accounts / "index.tmp").mkdir()
+                    if (self.accounts / "index.lock").exists():
+                        (self.accounts / "index.lock").unlink()
+                    (self.accounts / "index.lock").mkdir()
                 reason = self.judge(env=env)
                 self.assertIn("전환 실패", reason)
                 self.assertNotIn("복구 실패", reason)

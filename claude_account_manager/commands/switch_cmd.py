@@ -1,6 +1,7 @@
 """
 cmd_switch: Switch between accounts
 """
+import copy
 import json
 import os
 from concurrent.futures import ThreadPoolExecutor
@@ -8,7 +9,10 @@ from datetime import datetime, timedelta, timezone
 
 from ..config import ACCOUNTS_DIR
 from ..ui import c, Colors, make_progress_bar, format_time_remaining, claude_usage_rows
-from ..storage import load_index, save_index, load_claude_json, set_oauth_account, get_current_account
+from ..storage import (
+    IndexBusyError, load_index, save_account_changes, update_index, load_claude_json, set_oauth_account,
+    get_current_account,
+)
 from ..keychain import get_keychain_credential, read_keychain_item, set_keychain_login
 from ..token import RefreshError, TokenStatus, classify_refresh_error, is_credential_valid, refresh_stored_credential
 from ..logger import log
@@ -42,6 +46,7 @@ def _cleanup_old_backups(backup_dir, prefix, keep=5):
 def cmd_switch(account_id=None):
     """다른 계정으로 전환 (대화형 선택 지원)"""
     index = load_index()
+    before = copy.deepcopy(index)
 
     if not index["accounts"]:
         print("등록된 계정이 없습니다.")
@@ -114,7 +119,7 @@ def cmd_switch(account_id=None):
 
         try:
             if sync_organization_names(index, organization_map):
-                save_index(index)
+                save_account_changes(before, index)
         except Exception:
             pass
 
@@ -471,7 +476,7 @@ def cmd_switch(account_id=None):
                 if acc["id"] == account_id:
                     index["accounts"][i]["credentialFile"] = credential_file
                     break
-            save_index(index)
+            save_account_changes(before, index)
             log("INFO", f"switch: credentialFile index 복구됨 ({account['name']})")
 
     if credential_file:
@@ -505,8 +510,12 @@ def cmd_switch(account_id=None):
                 print(c(Colors.RED, f"  {error}"))
 
     # Update active account
-    index["activeAccountId"] = account_id
-    save_index(index)
+    try:
+        with update_index() as latest:
+            if any(acc["id"] == account_id for acc in latest["accounts"]):
+                latest["activeAccountId"] = account_id
+    except IndexBusyError as error:
+        print(c(Colors.YELLOW, f"  {error}"))
 
     # Plan 정보
     plan = account.get("plan", "?")

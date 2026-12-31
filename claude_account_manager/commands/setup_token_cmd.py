@@ -18,7 +18,7 @@ from ..keychain import get_keychain_credential
 from ..owner import credential_matches_identity
 from ..setup_token import SetupTokenError
 from ..shell_integration import claude_function_problem
-from ..storage import get_current_account, load_index, save_index
+from ..storage import get_current_account, load_index, update_index
 from ..ui import c, claude_usage_rows, Colors, make_progress_bar
 
 PLANS = ("Pro", "Team", "Max5", "Max20")
@@ -78,15 +78,15 @@ def _register(name):
     # 입력하는 동안 다른 프로세스가 index를 바꿨을 수 있어 다시 읽는다.
     index = load_index()
     account = _find_registered(index, name, login_account)
-    if account is None:
+    is_new = account is None
+    if is_new:
         # email이 현재 로그인과 같으면 훅이 /login 계정으로 보고 그 토큰을 이 항목에 저장한다.
         # 열려 있는 세션은 옛 버전 훅을 계속 쓰므로 email은 비우고 emailLabel에 둔다.
         account = dict(
             summary, id=setup_token.new_account_id(name, {acc["id"] for acc in index["accounts"]}),
             email="", authType="setup-token", createdAt=datetime.now().isoformat())
-        index["accounts"].append(account)
     account.update(details)
-    _save(index, account["id"], token)
+    _save(account, is_new, details, token)
     setup_token_usage.store(account["id"], record)
 
     print(c(Colors.GREEN, f"  저장 완료: {account['id']}"))
@@ -143,13 +143,14 @@ def _find_registered(index, name, login_account):
     return None
 
 
-def _save(index, account_id, token):
+def _save(account, is_new, details, token):
     """Keychain과 계정 목록에 함께 저장한다. 한쪽이라도 실패하면 Keychain을 되돌리고 SetupTokenError."""
+    account_id = account["id"]
     previous = setup_token.find_token(account_id)
     problem = None
     try:
         if setup_token.store_token(account_id, token):
-            save_index(index)
+            _save_entry(account, is_new, details)
         else:
             problem = "Keychain에 토큰을 저장하지 못해 등록하지 않았습니다. Keychain이 잠겨 있는지 확인하세요"
     except (Exception, KeyboardInterrupt) as error:
@@ -158,6 +159,17 @@ def _save(index, account_id, token):
         if not setup_token.restore_token(account_id, previous):
             problem += f". Keychain 항목 {account_id} 도 되돌리지 못했습니다"
         raise SetupTokenError(problem)
+
+
+def _save_entry(account, is_new, details):
+    with update_index() as index:
+        saved = next((acc for acc in index["accounts"] if acc["id"] == account["id"]), None)
+        if is_new and saved is None:
+            index["accounts"].append(account)
+        elif not is_new and saved is not None:
+            saved.update(details)
+        else:
+            raise SetupTokenError("그 사이 계정 목록이 바뀌었습니다. 다시 등록하세요")
 
 
 def _ask(prompt):

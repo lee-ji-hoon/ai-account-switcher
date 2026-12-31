@@ -1,13 +1,14 @@
 """
 cmd_list: Display registered accounts with usage visualization
 """
+import copy
 import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 from ..config import ACCOUNTS_DIR
 from ..ui import c, Colors, make_progress_bar, claude_usage_rows
-from ..storage import load_index, save_index, get_current_account
+from ..storage import load_index, save_account_changes, get_current_account
 from ..keychain import get_keychain_credential
 from ..token import TokenStatus
 from ..api import _fetch_usage_from_api, fetch_organization
@@ -33,6 +34,7 @@ def _get_token_expires_at(credential):
 def cmd_list():
     """등록된 계정 목록 표시 (사용량 시각화 포함)"""
     index = load_index()
+    before = copy.deepcopy(index)
     current = get_current_account()
     current_email = current.get("emailAddress", "")
     current_plan = estimate_plan(current)
@@ -124,7 +126,7 @@ def cmd_list():
 
         try:
             if sync_organization_names(index, organization_map):
-                save_index(index)
+                save_account_changes(before, index)
         except Exception:
             pass
 
@@ -161,7 +163,7 @@ def cmd_list():
                 if acc.get("plan") != api_plan:
                     acc["plan"] = api_plan
                     try:
-                        save_index(index)
+                        save_account_changes(before, index)
                     except Exception:
                         pass
             elif "plan" in acc:

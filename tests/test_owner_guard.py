@@ -130,7 +130,7 @@ class TestRefreshAllOwnerGuard(unittest.TestCase):
              mock.patch.object(token_cmd, "get_current_account", return_value=current), \
              mock.patch.object(token_cmd, "get_keychain_credential", return_value=keychain_cred), \
              mock.patch.object(token_cmd, "load_index", return_value=index), \
-             mock.patch.object(token_cmd, "save_index"), \
+             mock.patch.object(token_cmd, "save_account_changes"), \
              mock.patch.object(token_cmd, "log"), \
              mock.patch.object(token_cmd, "log_token_info"), \
              mock.patch("sys.stdout", new=io.StringIO()):
