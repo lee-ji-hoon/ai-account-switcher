@@ -14,6 +14,7 @@ from .logger import log
 # 잠금을 못 얻어도 훅이 시간 제한 전에 끝나야 한다.
 INDEX_LOCK_TIMEOUT = 2.0
 _ABSENT = object()
+_has_given_up = False
 
 
 class IndexBusyError(OSError):
@@ -77,17 +78,19 @@ def save_index(data):
 def update_index():
     """잠금 안에서 최신 목록을 읽어 넘기고, 본문이 바꿨으면 저장한다.
 
-    본문에서는 네트워크나 사용자 입력을 기다리지 않는다.
+    본문에서는 네트워크나 사용자 입력을 기다리지 않는다. 한 번 잠금을 못 얻은 프로세스는 다시 기다리지 않는다.
     """
+    global _has_given_up
     ensure_accounts_dir()
     with open(str(INDEX_FILE.with_name("index.lock")), "a") as lock:
-        deadline = time.monotonic() + INDEX_LOCK_TIMEOUT
+        deadline = time.monotonic() + (0 if _has_given_up else INDEX_LOCK_TIMEOUT)
         while True:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
             except BlockingIOError:
                 if time.monotonic() >= deadline:
+                    _has_given_up = True
                     raise IndexBusyError("다른 작업이 계정 목록을 잠그고 있어 저장하지 못했습니다. 잠시 후 다시 실행하세요")
                 time.sleep(0.05)
         index = load_index()
@@ -97,18 +100,20 @@ def update_index():
             save_index(index)
 
 
+def is_same_entry(account, other):
+    """두 목록에서 읽은 항목이 같은 계정의 항목인지. ID 는 겹칠 수 있다."""
+    return all(account.get(key) == other.get(key) for key in ("id", "createdAt", "email", "organizationUuid"))
+
+
 def save_account_changes(before, after):
     """after 가 before 에서 바꾼 계정 필드만 최신 목록에 반영한다.
 
     그 사이 다른 프로세스가 바꾼 필드와 지운 계정은 그대로 둔다. 화면과 훅이 쓰는 부가 정보라
     잠금을 얻지 못하면 이번 저장을 건너뛴다.
     """
-    originals = {account["id"]: account for account in before["accounts"]}
     changes = []
-    for account in after["accounts"]:
-        original = originals.get(account["id"])
-        if original is None:
-            continue
+    # after 는 before 의 사본을 고친 것이라 순서로 짝짓는다.
+    for original, account in zip(before["accounts"], after["accounts"]):
         fields = [key for key in set(original) | set(account)
                   if original.get(key, _ABSENT) != account.get(key, _ABSENT)]
         if fields:
@@ -117,11 +122,12 @@ def save_account_changes(before, after):
         return
     try:
         with update_index() as index:
-            latest = {account["id"]: account for account in index["accounts"]}
             for original, account, fields in changes:
-                target = latest.get(account["id"])
-                if target is None or target.get("createdAt") != original.get("createdAt"):
+                matches = [latest for latest in index["accounts"]
+                           if (latest["id"], latest.get("createdAt")) == (original["id"], original.get("createdAt"))]
+                if len(matches) != 1:
                     continue
+                target = matches[0]
                 for key in fields:
                     if target.get(key, _ABSENT) != original.get(key, _ABSENT):
                         continue
@@ -131,19 +137,6 @@ def save_account_changes(before, after):
                         target.pop(key, None)
     except IndexBusyError as error:
         log("WARN", str(error))
-
-
-def put_account(entry, make_active=False):
-    """계정 하나를 최신 목록에 넣는다. 같은 ID 가 있으면 그 항목을 갱신한다."""
-    with update_index() as index:
-        for account in index["accounts"]:
-            if account["id"] == entry["id"]:
-                account.update(entry)
-                break
-        else:
-            index["accounts"].append(entry)
-        if make_active:
-            index["activeAccountId"] = entry["id"]
 
 
 def set_active_account_id(account_id):

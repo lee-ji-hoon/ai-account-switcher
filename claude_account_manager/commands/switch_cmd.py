@@ -90,21 +90,25 @@ def _find_account(index, wanted):
     """ID, 번호, 이름 순서로 찾아 (종류, 계정)을 돌려준다. 하나로 정할 수 없으면 알리고 None."""
     entries = _numbered_accounts(index)
     # 같은 ID 가 여러 종류에 있으면 Claude, AGY, Codex 순이다.
-    for kind in ("claude", "agy", "codex"):
-        for entry_kind, acc, _ in entries:
-            if entry_kind == kind and acc.get("id") == wanted:
-                return kind, acc
+    by_id = next(((kind, acc) for kind in ("claude", "agy", "codex")
+                  for entry_kind, acc, _ in entries if entry_kind == kind and acc.get("id") == wanted), None)
 
     numbered = list(enumerate(entries, 1))
     if wanted.isdigit():
+        if by_id:
+            return by_id
         matches = [item for item in numbered if str(item[0]) == wanted]
     else:
         matches = [item for item in numbered if wanted in item[1][2]]
+        if by_id:
+            if all(acc.get("id") == wanted for _, (_, acc, _) in matches):
+                return by_id
+            matches = [item for item in numbered if item in matches or item[1][1] is by_id[1]]
     if len(matches) == 1:
         return matches[0][1][:2]
 
     if matches:
-        print(f"이름이 같은 계정이 여럿입니다: {wanted}. 번호나 ID 로 전환하세요.")
+        print(f"{wanted} 에 해당하는 계정이 여럿입니다. 번호로 전환하세요.")
     else:
         print(f"계정을 찾을 수 없습니다: {wanted}")
         print("\n등록된 계정:")
@@ -553,12 +557,13 @@ def cmd_switch(account_id=None):
                 print(c(Colors.RED, f"  {error}"))
 
     # Update active account
+    save_error = None
     try:
         with update_index() as latest:
             if any(acc["id"] == account_id for acc in latest["accounts"]):
                 latest["activeAccountId"] = account_id
     except IndexBusyError as error:
-        print(c(Colors.YELLOW, f"  {error}"))
+        save_error = error
 
     # Plan 정보
     plan = account.get("plan", "?")
@@ -566,7 +571,11 @@ def cmd_switch(account_id=None):
     plan_badge = c(plan_colors.get(plan, Colors.DIM), f"[{plan}]")
 
     print()
-    print(c(Colors.GREEN, f"  계정 전환 완료: {account['name']} {plan_badge}"))
+    if save_error:
+        print(c(Colors.YELLOW, f"  로그인은 {account['name']} 계정으로 바뀌었지만 목록의 활성 표시는 저장하지 못했습니다"))
+        print(c(Colors.DIM, f"  {save_error}"))
+    else:
+        print(c(Colors.GREEN, f"  계정 전환 완료: {account['name']} {plan_badge}"))
     print(c(Colors.DIM, "  " + "─" * 40))
     print(f"  {account['email']}")
 

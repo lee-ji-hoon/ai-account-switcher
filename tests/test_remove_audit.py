@@ -45,6 +45,7 @@ class TestRemoveAudit(unittest.TestCase):
         with mock.patch.object(remove_cmd, "ACCOUNTS_DIR", accounts_dir), \
              mock.patch.object(remove_cmd, "load_index", return_value=index), \
              mock.patch.object(remove_cmd, "update_index", return_value=contextlib.nullcontext(index)), \
+             mock.patch.object(remove_cmd, "save_index"), \
              mock.patch.object(remove_cmd, "log", side_effect=lambda lvl, msg: logged.append((lvl, msg))), \
              mock.patch("builtins.input", return_value="y"), \
              mock.patch("sys.stdout", new=io.StringIO()):
@@ -82,6 +83,7 @@ class TestRemoveAudit(unittest.TestCase):
             with mock.patch.object(remove_cmd, "ACCOUNTS_DIR", accounts_dir), \
                  mock.patch.object(remove_cmd, "load_index", return_value=index), \
                  mock.patch.object(remove_cmd, "update_index", return_value=contextlib.nullcontext(index)), \
+                 mock.patch.object(remove_cmd, "save_index"), \
                  mock.patch.object(remove_cmd, "log", side_effect=lambda lvl, msg: logged.append((lvl, msg))), \
                  mock.patch("builtins.input", return_value="n"), \
                  mock.patch("sys.stdout", new=io.StringIO()):

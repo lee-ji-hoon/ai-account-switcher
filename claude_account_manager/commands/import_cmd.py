@@ -2,16 +2,14 @@
 cmd_import: Import account from another machine
 """
 import json
-import os
 import sys
 from datetime import datetime
 
 from pathlib import Path
 
-from ..config import ACCOUNTS_DIR
 from ..ui import c, Colors
-from ..storage import put_account, load_claude_json
-from ..account import detect_plan_from_credential, is_account_duplicate, generate_account_id, get_org_info, _is_real_org
+from ..storage import load_claude_json
+from ..account import detect_plan_from_credential, is_account_duplicate, generate_account_id, get_org_info, register_account, _is_real_org
 
 
 def cmd_import(json_data=None):
@@ -271,34 +269,25 @@ def _register_account(profile, credential):
     # Plan 자동 감지
     plan = detect_plan_from_credential(credential)
 
-    # 프로필 저장
-    profile_file = f"profile_{account_id}.json"
-    profile_path = ACCOUNTS_DIR / profile_file
-    profile_path.write_text(json.dumps(profile, indent=2, ensure_ascii=False))
-    os.chmod(profile_path, 0o600)
-
     # Credential은 파일로만 저장 (Keychain은 현재 로그인된 계정 보호를 위해 건드리지 않음)
     # 사용자가 명시적으로 /account:switch 를 호출할 때 Keychain에 반영됨
-    credential_file = f"credential_{account_id}.json"
-    credential_path = ACCOUNTS_DIR / credential_file
-    credential_path.write_text(json.dumps(credential, indent=2, ensure_ascii=False))
-    os.chmod(credential_path, 0o600)
-
-    # Index 업데이트 (activeAccountId는 변경하지 않음 - 현재 로그인 세션 보존)
+    # activeAccountId는 변경하지 않음 - 현재 로그인 세션 보존
     account_entry = {
         "id": account_id,
         "name": name,
         "email": email,
         "plan": plan,
-        "profileFile": profile_file,
-        "credentialFile": credential_file,
         "createdAt": datetime.now().isoformat()
     }
     if org_name:
         account_entry["organizationName"] = org_name
     if org_uuid:
         account_entry["organizationUuid"] = org_uuid
-    put_account(account_entry)
+    saved = register_account(account_entry, profile, credential, keep_name=True, keep_credential=True)
+    if saved is None:
+        print(c(Colors.RED, f"  이미 등록된 계정입니다: {email}"))
+        return False
+    account_id, name = saved["id"], saved["name"]
 
     # 성공 메시지
     print()

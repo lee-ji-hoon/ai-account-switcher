@@ -7,14 +7,11 @@ Flow:
 3. Import accounts that don't exist locally
 """
 import json
-import os
 from datetime import datetime
 from pathlib import Path
 
-from ..config import ACCOUNTS_DIR
 from ..ui import c, Colors
-from ..storage import put_account
-from ..account import is_account_duplicate, _is_real_org
+from ..account import is_account_duplicate, register_account, _is_real_org
 from ..telegram import load_telegram_config, get_chat, get_file_info, download_file
 
 
@@ -149,26 +146,11 @@ def _process_sync_bundle(bundle):
             name = acc_data.get("name", account_id)
             plan = acc_data.get("plan", "Unknown")
 
-            # 프로필 저장
-            profile_file = f"profile_{account_id}.json"
-            profile_path = ACCOUNTS_DIR / profile_file
-            profile_path.write_text(json.dumps(profile, indent=2, ensure_ascii=False))
-            os.chmod(profile_path, 0o600)
-
-            # Credential 저장
-            credential_file = f"credential_{account_id}.json"
-            credential_path = ACCOUNTS_DIR / credential_file
-            credential_path.write_text(json.dumps(credential, indent=2, ensure_ascii=False))
-            os.chmod(credential_path, 0o600)
-
-            # Index 업데이트
             account_entry = {
                 "id": account_id,
                 "name": name,
                 "email": email,
                 "plan": plan,
-                "profileFile": profile_file,
-                "credentialFile": credential_file,
                 "createdAt": datetime.now().isoformat(),
                 "syncedFrom": source_host,
             }
@@ -178,7 +160,12 @@ def _process_sync_bundle(bundle):
             if org_uuid:
                 account_entry["organizationUuid"] = org_uuid
 
-            put_account(account_entry)
+            saved = register_account(account_entry, profile, credential, keep_name=True, keep_credential=True)
+            if saved is None:
+                skipped += 1
+                print(f"  {c(Colors.DIM, '-')} {name} ({email}) - 이미 등록됨")
+                continue
+            name = saved["name"]
 
             imported += 1
             org_suffix = f" @{org_name}" if _is_real_org(org_name) else ""

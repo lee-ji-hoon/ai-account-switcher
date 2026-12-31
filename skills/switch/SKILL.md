@@ -31,7 +31,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/account_manager.py" switch $ARGUMENTS
 ## Notes
 
 - The argument can be the number shown by `list`, the account name, or the account ID. An exact ID wins over a number, and a number wins over a name
-- A name shared by several accounts switches nothing and prints the candidates
+- A name shared by several accounts, or one account's name that is another account's ID, switches nothing and prints the candidates
 - After switching, Claude Code must be restarted for changes to take effect
 - OAuth token is automatically replaced
 - Different Team accounts with the same email can be switched individually

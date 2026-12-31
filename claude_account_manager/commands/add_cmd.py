@@ -8,9 +8,9 @@ from datetime import datetime
 
 from ..config import ACCOUNTS_DIR
 from ..ui import c, Colors
-from ..storage import IndexBusyError, load_index, put_account, update_index, get_current_account
+from ..storage import IndexBusyError, is_same_entry, load_index, update_index, get_current_account
 from ..keychain import get_keychain_credential
-from ..account import detect_plan_from_credential, generate_account_name, generate_account_id, is_account_duplicate, get_org_info, _is_real_org
+from ..account import detect_plan_from_credential, generate_account_name, generate_account_id, is_account_duplicate, get_org_info, register_account, _is_real_org
 from ..owner import credential_matches_identity, credential_matches_slot
 from ..token import is_credential_valid
 from .setup_token_cmd import TOKEN_PREFIX, register_setup_token
@@ -169,13 +169,20 @@ def cmd_add(name=None):
                 detected_plan = detect_plan_from_credential(credential)
                 # 답을 기다리는 동안 삭제됐을 수 있어 최신 목록에 있을 때만 저장한다.
                 with update_index() as latest:
-                    saved = next((a for a in latest["accounts"] if a["id"] == acc["id"]), None)
+                    saved = next((a for a in latest["accounts"] if is_same_entry(a, acc)), None)
                     if saved is None:
                         print(c(Colors.RED, f"  그 사이 삭제된 계정입니다: {acc['id']}"))
                         return False
                     credential_path = ACCOUNTS_DIR / saved.get("credentialFile", f"credential_{acc['id']}.json")
                     credential_path.write_text(json.dumps(credential, indent=2, ensure_ascii=False))
                     os.chmod(credential_path, 0o600)
+
+                    # 조직 정보 없이 저장한 옛 항목은 지금 로그인의 조직으로 채운다. switch 가 profile 의 조직과 대조한다.
+                    if org_uuid and not saved.get("organizationUuid"):
+                        saved.update(organizationName=org_name, organizationUuid=org_uuid)
+                        profile_path = ACCOUNTS_DIR / saved["profileFile"]
+                        profile_path.write_text(json.dumps(current, indent=2, ensure_ascii=False))
+                        os.chmod(profile_path, 0o600)
 
                     # Plan도 자동 감지해서 갱신 + soft-block 해제
                     saved["plan"] = detected_plan
@@ -246,15 +253,7 @@ def cmd_add(name=None):
             except ValueError:
                 plan = "Free"
 
-    # Save profile
-    profile_file = f"profile_{account_id}.json"
-    profile_path = ACCOUNTS_DIR / profile_file
-    profile_path.write_text(json.dumps(current, indent=2, ensure_ascii=False))
-    os.chmod(profile_path, 0o600)
-
     # Save credential from Keychain
-    credential_file = f"credential_{account_id}.json"
-    credential_path = ACCOUNTS_DIR / credential_file
     credential = get_keychain_credential()
     has_credential = False
     if credential and is_credential_valid(credential):
@@ -267,28 +266,24 @@ def cmd_add(name=None):
         if owner_ok is not True:
             print(c(Colors.YELLOW, "  Keychain 토큰 소유자가 현재 계정과 불일치하거나 확인 불가 → 토큰 저장을 건너뜁니다."))
         else:
-            credential_path.write_text(json.dumps(credential, indent=2, ensure_ascii=False))
-            os.chmod(credential_path, 0o600)
             has_credential = True
     elif credential:
         print(c(Colors.YELLOW, "  Keychain credential이 불완전합니다. 토큰 저장을 건너뜁니다."))
 
     # Update index
-    # credentialFile은 항상 파일명으로 저장 (null이면 switch 시 credential 교체가 스킵됨)
     account_entry = {
         "id": account_id,
         "name": name,
         "email": email,
         "plan": plan,
-        "profileFile": profile_file,
-        "credentialFile": credential_file,
         "createdAt": datetime.now().isoformat()
     }
     if org_name:
         account_entry["organizationName"] = org_name
     if org_uuid:
         account_entry["organizationUuid"] = org_uuid
-    put_account(account_entry, make_active=True)
+    saved = register_account(account_entry, current, credential if has_credential else None, make_active=True)
+    account_id = saved["id"]
 
     print()
     print(c(Colors.GREEN, "  계정 저장 완료"))
@@ -361,26 +356,12 @@ def cmd_auto_add():
     # 5. ID 생성 (org 포함)
     account_id = generate_account_id(email, org_name, org_uuid)
 
-    # 7. 프로필 저장
-    profile_file = f"profile_{account_id}.json"
-    profile_path = ACCOUNTS_DIR / profile_file
-    profile_path.write_text(json.dumps(current, indent=2, ensure_ascii=False))
-    os.chmod(profile_path, 0o600)
-
-    # 8. credential 저장
-    credential_file = f"credential_{account_id}.json"
-    credential_path = ACCOUNTS_DIR / credential_file
-    credential_path.write_text(json.dumps(credential, indent=2, ensure_ascii=False))
-    os.chmod(credential_path, 0o600)
-
-    # 9. index 업데이트
+    # 7. 프로필·credential·index 저장
     account_entry = {
         "id": account_id,
         "name": name,
         "email": email,
         "plan": plan,
-        "profileFile": profile_file,
-        "credentialFile": credential_file,
         "createdAt": datetime.now().isoformat()
     }
     if org_name:
@@ -388,14 +369,13 @@ def cmd_auto_add():
     if org_uuid:
         account_entry["organizationUuid"] = org_uuid
     try:
-        with update_index() as index:
-            if any(acc["id"] == account_id for acc in index["accounts"]):
-                return False
-            index["accounts"].append(account_entry)
-            index["activeAccountId"] = account_id
+        saved = register_account(account_entry, current, credential, make_active=True, keep_name=True)
     except IndexBusyError as error:
         print(f"[auto-add] {error}", file=sys.stderr)
         return False
+    if saved is None:
+        return False
+    name = saved["name"]
 
     # 9. 성공 메시지
     org_suffix = f" @{org_name}" if _is_real_org(org_name) else ""
