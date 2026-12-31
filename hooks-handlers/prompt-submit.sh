@@ -3,10 +3,17 @@
 # Check and refresh expiring tokens on user prompt
 # 사용자 메시지 입력 시 만료 임박(1시간 이내) 토큰 자동 갱신, 자동 전환을 켰으면 그 판정도 띄움
 
-SCRIPT_DIR="$(dirname "$(dirname "$0")")"
 ACCOUNTS_DIR="$HOME/.claude/accounts"
 LOG_DIR="$ACCOUNTS_DIR/logs"
-mkdir -p "$LOG_DIR"
+[ -d "$LOG_DIR" ] || mkdir -p "$LOG_DIR"
+
+# 실행 파일이 이 훅의 일을 모두 한다. 없거나 끝까지 돌지 못했을 때만 아래의 Python 길로 간다.
+SWITCHBOARD="${0%/*}/../bin/switchboard"
+if [ -x "$SWITCHBOARD" ]; then
+    { "$SWITCHBOARD" prompt-hook; } 2>>"$LOG_DIR/token-refresh.log" && exit 0
+fi
+
+SCRIPT_DIR="$(dirname "$(dirname "$0")")"
 
 # CLAUDE_CONFIG_DIR 세션은 자동 전환이 바꾸는 전역 로그인을 쓰지 않으므로 판정하지도 알리지도 않는다.
 AUTO_SWITCH=""

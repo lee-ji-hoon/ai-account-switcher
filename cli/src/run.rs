@@ -1,10 +1,11 @@
-//! 명령마다 맡은 일을 부르고 종료 코드를 정한다.
+//! 명령마다 맡은 일을 부르고 종료 코드를 정한다. 0 이 아니면 부른 셸이 옛 Python 으로 간다.
 
 use std::ffi::OsString;
 use std::process::ExitCode;
 
 use crate::cli::{self, Command};
 use crate::json;
+use crate::prompt_hook;
 
 const PLUGIN_MANIFEST: &str = include_str!("../../.claude-plugin/plugin.json");
 
@@ -14,7 +15,8 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> ExitCode {
             println!("switchboard {}", version());
             Ok(())
         }
-        None => Err("사용: switchboard --version".to_string()),
+        Some(Command::PromptHook) => prompt_hook::run(),
+        None => Err("사용: switchboard --version | prompt-hook".to_string()),
     };
     match done {
         Ok(()) => ExitCode::SUCCESS,

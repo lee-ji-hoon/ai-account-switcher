@@ -90,6 +90,33 @@ OUT2=$(env -i HOME="$HOME2" PATH="$SAFE_PATH" CLAUDE_CONFIG_DIR="$HOME2/sentinel
 assert_contains "$OUT2" "ARGS=refresh-expiring 1" "refresh-expiring 호출됨"
 assert_contains "$OUT2" "CLAUDE_CONFIG_DIR=<unset>" "hook 내부에서 CLAUDE_CONFIG_DIR이 지워짐"
 
+echo "[2-1] prompt-submit.sh: 실행 파일과 Python 길"
+mkdir -p "$WORK2/bin"
+PROGRAM="$WORK2/bin/switchboard"
+run_prompt_hook() {
+    env -i HOME="$HOME2" PATH="$SAFE_PATH" bash "$WORK2/hooks-handlers/prompt-submit.sh" 2>&1
+}
+printf '#!/bin/sh\necho "PROGRAM=$*"\n' >"$PROGRAM"
+chmod 755 "$PROGRAM"
+assert_equal "$(run_prompt_hook)" "PROGRAM=prompt-hook" "실행 파일의 출력만 나오고 Python은 불리지 않음"
+
+chmod 644 "$PROGRAM"
+assert_contains "$(run_prompt_hook)" "ARGS=refresh-expiring 1" "실행 권한이 없으면 Python으로 감"
+
+printf '#!/bin/sh\nexit 2\n' >"$PROGRAM"
+chmod 755 "$PROGRAM"
+assert_contains "$(run_prompt_hook)" "ARGS=refresh-expiring 1" "0이 아닌 값으로 끝나면 Python으로 감"
+
+printf '#!/bin/sh\nkill -9 $$\n' >"$PROGRAM"
+OUT2=$(run_prompt_hook)
+assert_contains "$OUT2" "ARGS=refresh-expiring 1" "신호로 죽으면 Python으로 감"
+assert_not_contains "$OUT2" "Killed" "죽었다는 셸 문구가 훅의 출력에 섞이지 않음"
+
+printf '\317\372\355\376\0\0\0\0' >"$PROGRAM"
+OUT2=$(run_prompt_hook)
+assert_contains "$OUT2" "ARGS=refresh-expiring 1" "이 CPU에서 돌지 않는 파일이면 Python으로 감"
+assert_not_contains "$OUT2" "cannot execute" "실행하지 못했다는 셸 문구가 훅의 출력에 섞이지 않음"
+
 # ── 3. tracked fixture를 가리키는 rc symlink는 불변, runtime fragment는 멱등 생성 ──
 echo "[3] session-start.sh: shell rc 불변 + runtime fragment 멱등 생성"
 HOME3=$(_tmp)
