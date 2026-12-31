@@ -204,7 +204,7 @@ def cmd_help():
     add [name]          계정 저장 (터미널에서는 /login 계정과 setup-token 중에 고름)
     export              현재 계정 정보 추출 (다른 컴으로 옮기기)
     import              다른 컴의 계정 가져오기
-    switch [id]         계정 전환 (인자 없으면 대화형 선택)
+    switch [번호|이름]  계정 전환 (ID 도 가능, 인자 없으면 대화형 선택)
     auto [on|off]       한도가 차면 다른 계정으로 자동 전환 (인자 없으면 설정과 상태)
     remove [id]         저장된 계정 삭제
     rename [id] [name]  계정 이름 변경
@@ -220,6 +220,7 @@ def cmd_help():
   {c(Colors.CYAN, '예시')}:
     /account add 업무용
     /account switch          {c(Colors.DIM, '# 대화형 선택')}
+    /account switch 2
     /account switch personal
     /account setup-hook      {c(Colors.DIM, '# 로그인 시 자동 등록 Hook 설정')}
     /account check           {c(Colors.DIM, '# 토큰 만료 확인')}

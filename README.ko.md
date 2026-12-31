@@ -107,7 +107,7 @@ claude plugin install account@lee-ji-hoon
 |--------|------|
 | `/account:list` | 계정 목록 + 실시간 사용량 |
 | `/account:add [이름]` | 현재 계정 저장 (setup-token은 터미널의 `account add`에서 등록) |
-| `/account:switch [id]` | 계정 전환 |
+| `/account:switch [번호\|이름]` | 계정 전환 (ID도 가능) |
 | `/account:remove [id]` | 계정 삭제 |
 | `/account:check` | 토큰 상태 확인 |
 | `/account:set-plan [id] [plan]` | Plan 수동 설정 |
@@ -173,6 +173,7 @@ flowchart LR
 account              # 도움말
 account list         # 계정 목록
 account switch       # 대화형 전환
+account switch 2     # 목록에 보이는 번호나 이름으로 전환
 account auto         # 자동 전환 설정과 상태
 account-list         # 단축 alias
 account-switch       # 단축 alias
@@ -184,7 +185,7 @@ account-switch       # 단축 alias
 
 ```bash
 account add          # Claude → setup-token 으로 등록
-account switch       # 등록한 계정 선택
+account switch 3     # 등록한 계정을 목록 번호나 이름으로 선택
 claude               # 새 터미널에서 실행하면 그 토큰을 사용
 ```
 

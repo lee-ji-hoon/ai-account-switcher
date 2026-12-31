@@ -90,7 +90,8 @@ def _register(name):
     setup_token_usage.store(account["id"], record)
 
     print(c(Colors.GREEN, f"  저장 완료: {account['id']}"))
-    print(c(Colors.DIM, f"  사용하려면 새 터미널에서: account switch {account['id']}"))
+    number = [acc["id"] for acc in load_index()["accounts"]].index(account["id"]) + 1
+    print(c(Colors.DIM, f"  사용하려면 새 터미널에서: account switch {number} (이름이나 ID 도 됩니다)"))
     print()
     return True
 

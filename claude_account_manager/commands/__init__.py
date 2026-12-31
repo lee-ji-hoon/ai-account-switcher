@@ -70,8 +70,9 @@ def _dispatch(args):
         extra = args[1:] if len(args) > 1 else None
         cmd_launch(extra)
     elif args[0] == "switch":
-        account_id = args[1] if len(args) > 1 else None
-        cmd_switch(account_id)
+        wanted = _utf8(" ".join(args[1:])) if len(args) > 1 else None
+        if not cmd_switch(wanted) and wanted is not None:
+            raise SystemExit(1)
     elif args[0] == "switch-provider":
         if len(args) != 4 or args[3] != "--json":
             from ..provider_switch import SwitchResult
