@@ -105,7 +105,55 @@ user-facing configuration changed.
 Re-read all three metadata files and stop if any value differs from
 `{version}`.
 
-### 4. Run the full release gate
+### 4. Commit the metadata and take the command line binary from CI
+
+`bin/switchboard` carries the version and is built only by
+`.github/workflows/binary.yml`, from a commit already on develop. Push the
+metadata first, wait for that build, and put its verified output in `bin/`.
+Never commit a binary built on this Mac: `scripts/check-binary.sh` rejects it
+here and again in the tag workflow.
+
+```bash
+bash -euo pipefail <<'SH'
+git add .claude-plugin/plugin.json .claude-plugin/marketplace.json pyproject.toml CHANGELOG.md README.md README.ko.md
+git diff --cached --quiet || git commit -m "chore: prepare v{version}"
+git push origin develop
+git fetch origin '+refs/heads/develop:refs/remotes/origin/develop'
+test "$(git rev-parse origin/develop)" = "$(git rev-parse HEAD)" || { echo "ERROR: origin/develop does not equal the prepared commit" >&2; exit 1; }
+
+SOURCE_SHA="$(git log -1 --format=%H -- cli .claude-plugin/plugin.json)"
+BINARY_RUN_ID=""
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+    BINARY_RUN_ID="$(gh run list --repo lee-ji-hoon/ai-account-switcher --workflow binary.yml --commit "$SOURCE_SHA" --event push --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
+    test -n "$BINARY_RUN_ID" && break
+    sleep 2
+done
+test -n "$BINARY_RUN_ID" || { echo "ERROR: binary workflow run was not created" >&2; exit 1; }
+gh run watch "$BINARY_RUN_ID" --repo lee-ji-hoon/ai-account-switcher --exit-status --compact
+
+DOWNLOAD="$(mktemp -d -t switchboard-binary)"
+trap 'command rm -rf "$DOWNLOAD"' EXIT
+gh run download "$BINARY_RUN_ID" --repo lee-ji-hoon/ai-account-switcher --name switchboard-binary --dir "$DOWNLOAD"
+install -m 755 "$DOWNLOAD/switchboard" bin/switchboard
+install -m 644 "$DOWNLOAD/switchboard.sha256" bin/switchboard.sha256
+scripts/check-binary.sh
+SH
+```
+
+If this step or the gate fails after the push, discard the uncommitted files in
+`bin/`, fix the cause on develop, then start again from step 1. An unchanged
+`cli/` and version reuse the same build.
+
+Push a fix to `cli/` or `.claude-plugin/plugin.json` as a single ordinary commit
+at the tip of develop: not through a merge commit, and with no other commit
+after it in the same push. CI builds and attests the pushed tip, while
+`SOURCE_SHA` above and `scripts/check-binary.sh` look for the last commit that
+changed those paths, so the two must be the same commit. If they already differ,
+this step stops with `binary workflow run was not created` and running it again
+cannot help. Push one more commit that changes `cli/` or
+`.claude-plugin/plugin.json` at the tip, then start again from step 1.
+
+### 5. Run the full release gate
 
 Run every command and stop on the first failure:
 
@@ -113,6 +161,7 @@ Run every command and stop on the first failure:
 bash -euo pipefail <<'SH'
 RELEASE_NOTES_FILE="$(mktemp -t switchboard-release-notes.XXXXXX.md)"
 trap 'rm -f "$RELEASE_NOTES_FILE"' EXIT
+scripts/check-binary.sh
 PREVIOUS_TAG="$(git tag --sort=-version:refname --list 'v[0-9]*' | head -n 1)"
 test -n "$PREVIOUS_TAG" || { echo "ERROR: previous release tag not found" >&2; exit 1; }
 python3 scripts/release_notes.py "{version}" --base-ref "$PREVIOUS_TAG" --output "$RELEASE_NOTES_FILE"
@@ -129,7 +178,7 @@ test -n "$PYTHON38" && test -x "$PYTHON38" || {
 "$PYTHON38" -m unittest discover -s prototype/switchboard-menubar/tests -p 'test_*.py'
 bash tests/test_hooks_shell.sh
 bash tests/test_install_shell.sh
-bash -n install.sh hooks-handlers/session-start.sh hooks-handlers/prompt-submit.sh prototype/switchboard-menubar/run.sh prototype/switchboard-menubar/install.sh
+bash -n install.sh hooks-handlers/session-start.sh hooks-handlers/prompt-submit.sh scripts/build-binary.sh scripts/check-binary.sh prototype/switchboard-menubar/run.sh prototype/switchboard-menubar/install.sh
 APP_PATH="$(prototype/switchboard-menubar/run.sh --build-only | tail -n 1)"
 test -d "$APP_PATH"
 codesign --verify --deep --strict "$APP_PATH"
@@ -140,17 +189,18 @@ command rm -f "$APP_ARCHIVE"
 SH
 ```
 
-Do not commit, push, merge, or tag until the full gate passes.
+Apart from the preparation commit in step 4, do not commit, push, merge, or tag
+until the full gate passes.
 
-### 5. Publish the tested release through develop, main, and the tag
+### 6. Publish the tested release through develop, main, and the tag
 
 Between the successful gate and release commit, do not pull, checkout, merge,
-reset, clean, stash, or edit any file. Stage the release metadata, changelog,
-and both READMEs when their impact was recorded:
+reset, clean, stash, or edit any file. Stage the binary with the release
+metadata, changelog, and both READMEs:
 
 ```bash
 bash -euo pipefail <<'SH'
-git add .claude-plugin/plugin.json .claude-plugin/marketplace.json pyproject.toml CHANGELOG.md README.md README.ko.md
+git add bin/switchboard bin/switchboard.sha256 .claude-plugin/plugin.json .claude-plugin/marketplace.json pyproject.toml CHANGELOG.md README.md README.ko.md
 git commit -m "release: v{version}"
 RELEASE_SHA="$(git rev-parse HEAD)"
 git push origin develop
@@ -199,7 +249,7 @@ it: `RELEASE_SHA` records the gated release commit, each remote ref is checked
 after its push, and the tag workflow must publish the generated GitHub Release
 before cache verification begins.
 
-### 6. Verify the marketplace checkout and exact cache version
+### 7. Verify the marketplace checkout and exact cache version
 
 Update the marketplace clone and request the plugin update:
 
@@ -241,6 +291,7 @@ Claude Code must be restarted before using the released plugin.
 - [ ] Latest develop is fetched by explicit refspec, merged with `--ff-only`, exactly equal to `origin/develop`, and clean
 - [ ] Requested semver is greater than every remote and cached version
 - [ ] All three metadata files equal `{version}` and CHANGELOG is updated
+- [ ] `bin/switchboard` is the CI build of the prepared commit and `scripts/check-binary.sh` passes
 - [ ] Release notes render successfully and Documentation records the README impact
 - [ ] Python, both shell suites, and shell syntax gates pass
 - [ ] The gated tree's `RELEASE_SHA` exactly equals the pushed `origin/develop`

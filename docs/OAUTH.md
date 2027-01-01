@@ -74,8 +74,11 @@ User-Agent: claude-account-manager/1.0
 만료 1시간 이내인 토큰만 선택적으로 갱신합니다.
 
 ```
-메시지 입력 → prompt-submit.sh → account_manager.py refresh-expiring
+메시지 입력 → prompt-submit.sh → bin/switchboard prompt-hook
+                                   └─ 갱신이나 저장이 필요할 때 → account_manager.py refresh-expiring
 ```
+
+실행 파일은 읽고 판정하기만 합니다. 1시간 안에 만료되는 토큰이 있거나, 지금 계정의 Keychain 토큰이 저장된 것보다 새것이거나, 읽은 내용이 예상과 다르면 아무것도 바꾸지 않고 Python에 처음부터 넘깁니다. 실행 파일이 없거나 끝까지 돌지 못해도 Python이 합니다.
 
 ### 3. API 호출 실패 시 (자동 갱신)
 

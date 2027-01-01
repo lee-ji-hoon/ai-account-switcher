@@ -33,6 +33,7 @@ class ReleaseNotesError(ValueError):
 USER_FACING_PATHS = (
     "account_manager.py",
     "claude_account_manager/",
+    "cli/",
     "hooks-handlers/",
     "install.sh",
     "prototype/",
