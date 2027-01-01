@@ -156,6 +156,8 @@ flowchart LR
     end
 ```
 
+The message check runs in `bin/switchboard`, a prebuilt universal binary (Apple silicon and Intel), so Python does not start when there is nothing to refresh. Python still refreshes the tokens, and runs the whole check if the binary is missing or does not finish.
+
 ### Data Storage
 
 | Item | Location |

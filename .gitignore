@@ -41,6 +41,7 @@ Thumbs.db
 .omc/
 *.log
 prototype/**/.build/
+cli/target/
 
 # Claude Code
 .claude/*

@@ -20,6 +20,9 @@ The plugin remains under `.claude-plugin/`; the desktop prototype lives under
 ## Verification
 
 Run `python3 -m unittest discover -s tests -p 'test_*.py'` for Python changes.
+For `cli/` changes, run `cargo fmt --check`, `cargo clippy --all-targets -- -D
+warnings`, and `cargo test` in `cli/`. `bin/switchboard` comes only from CI; do
+not commit a local build.
 For the menu-bar prototype, also run
 `prototype/switchboard-menubar/run.sh --preview` and inspect the rendered app.
 Treat live usage output as allowlisted data: credential and token fields must

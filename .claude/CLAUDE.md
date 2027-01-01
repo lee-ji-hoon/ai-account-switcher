@@ -2,6 +2,7 @@
 
 ## Project Overview
 Claude Code multi-account management plugin. Written in Python, uses macOS Keychain.
+The Python code is moving to Rust one command at a time; `cli/` holds the parts already moved.
 
 ### Key Files
 - `account_manager.py`: Entry point (thin wrapper)
@@ -14,6 +15,7 @@ Claude Code multi-account management plugin. Written in Python, uses macOS Keych
   - `api.py`: Anthropic API calls
   - `account.py`: Account business logic
   - `commands/`: CLI command handlers
+- `cli/`: Rust source of `bin/switchboard` (the message hook)
 - `hooks-handlers/`: Hook scripts
 - `.claude-plugin/plugin.json`: Plugin metadata
 - `skills/`: Slash command skill definitions
@@ -24,7 +26,7 @@ Claude Code multi-account management plugin. Written in Python, uses macOS Keych
 
 Release process:
 1. Update `plugin.json` version (must be higher than all cached versions)
-2. Commit to develop branch + create tag
+2. Push the version to develop and put the `bin/switchboard` that CI built from it in the release commit + create tag
 3. **Merge to main branch** (required!)
 4. Push main + tag
 5. Verify marketplace cache update

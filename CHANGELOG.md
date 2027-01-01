@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file.
 
+## [3.6.0] - 2027-01-01
+
+### Changed
+- **메시지를 보낼 때마다 도는 훅을 Rust 실행 파일로 옮김** — 할 일이 없는 메시지에서는 Python을 띄우지 않는다. 가짜 계정으로 잰 중앙값은 시간 737ms → 110ms, CPU 200ms → 32ms, 메모리 33.4MB → 4.9MB다. 토큰을 갱신하거나 저장하는 메시지는 지금처럼 Python이 처리해 빨라지지 않는다.
+- **실행 파일이 없거나 끝까지 돌지 못하면 Python으로 처음부터 다시 함** — 토큰 갱신과 자동 전환 판정이 빠지지 않는다.
+- **새로 만드는 훅 로그의 권한을 0600으로 바꿈** — 로그를 회전한 뒤 만드는 파일이 해당한다.
+
+### Security
+- **실행 파일은 GitHub Actions가 만든 것만 넣음** — Apple 칩과 Intel용을 합친 파일이며, 해시와 빌드 증명을 확인한 뒤에만 릴리스한다.
+
+### Documentation
+- `README.md`와 `README.ko.md`의 동작 원리에 메시지 훅이 실행 파일로 도는 것과 Python으로 되돌아가는 조건을 추가했다. 설치 방법, 명령, 설정, 필요한 Python 버전은 그대로다.
+- 개발 문서 `docs/ARCHITECTURE.md`, `docs/OAUTH.md`, `docs/RELEASING.md`에 실행 파일의 구조와 릴리스 순서를 반영했다.
+
 ## [3.5.1] - 2026-12-31
 
 ### Added

@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: write
+  attestations: read
 
 jobs:
   build-macos-app:
@@ -49,6 +50,10 @@ jobs:
                       "ERROR: release version must be greater than %s" % highest_tag
                   )
           PY
+      - name: Verify the committed command line binary
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/check-binary.sh
       - name: Run complete release gate
         run: |
           python3 -m unittest discover -s tests -p 'test_*.py'

@@ -795,6 +795,9 @@ class ShellFunctionTest(SetupTokenTestCase):
                 self.assertEqual(expected_argv, argv)
                 self.assertEqual(TOKEN, environment.pop(TOKEN_ENV))
                 self.assertNotIn(TOKEN, environment.pop(MARK_ENV))
+                # 새 bash 는 서브셸의 마지막 명령을 exec 하면서 SHLVL 을 하나 줄인다.
+                for variables in (expected_env, environment):
+                    del variables["SHLVL"]
                 self.assertEqual(expected_env, environment)
 
     def test_token_stays_out_of_the_calling_shell_and_its_trace(self):

@@ -3,6 +3,7 @@ import fcntl
 import json
 import os
 import pty
+import re
 import select
 import shutil
 import subprocess
@@ -813,7 +814,8 @@ class SettingsTest(AutoSwitchTestCase):
 
     def test_list_adds_one_line_above_the_accounts_only_when_on(self):
         def lines():
-            return self.manager("list").stdout.splitlines()
+            # 남은 시간은 부르는 사이에 분이 바뀌면 달라진다.
+            return re.sub(r"\d+h \d+m", "<남은 시간>", self.manager("list").stdout).splitlines()
 
         before = lines()
         self.manager("auto", "off")
